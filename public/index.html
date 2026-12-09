@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Klip Studio · Clips virales con IA + SEO</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎬</text></svg>" />
+</head>
+<body>
+  <div class="bg-glow"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">🎬</span>
+      <div>
+        <h1>Klip Studio</h1>
+        <p>De cualquier enlace a clips verticales con SEO</p>
+      </div>
+    </div>
+    <div class="status-pills" id="statusPills">
+      <span class="pill loading">Comprobando IA…</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel form-panel">
+      <h2>Nuevo paquete de clips</h2>
+      <form id="jobForm">
+        <label class="field">
+          <span>Enlace del video</span>
+          <input id="url" type="url" required placeholder="https://youtube.com/watch?v=…  ·  TikTok  ·  Insta  ·  Twitch  ·  X" />
+        </label>
+
+        <label class="field">
+          <span>Contexto del canal / nicho <small>(opcional, mejora la IA)</small></span>
+          <textarea id="context" rows="2" placeholder="Ej: canal de frutinovelas, tono dramático y humor absurdo"></textarea>
+        </label>
+
+        <div class="row">
+          <label class="field small">
+            <span>Nº de clips</span>
+            <input id="clips" type="number" min="1" max="12" value="5" />
+          </label>
+          <label class="field small">
+            <span>Formato</span>
+            <select id="ratio">
+              <option value="9:16" selected>9:16 · Shorts/Reels</option>
+              <option value="4:5">4:5 · Feed</option>
+              <option value="1:1">1:1 · Cuadrado</option>
+              <option value="16:9">16:9 · Horizontal</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="row">
+          <label class="field small">
+            <span>Encuadre</span>
+            <select id="layout">
+              <option value="auto" selected>Auto</option>
+              <option value="split">Cámara + contenido</option>
+              <option value="face">Rostro</option>
+              <option value="blur">Fondo desenfocado</option>
+              <option value="crop">Recorte centrado</option>
+            </select>
+          </label>
+          <label class="field small">
+            <span>Estilo subtítulos</span>
+            <select id="captionStyle">
+              <option value="classic" selected>Clásico</option>
+              <option value="box">Caja negra</option>
+              <option value="neon">Neón</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="row toggles">
+          <label class="switch">
+            <input id="subtitles" type="checkbox" checked />
+            <span class="slider"></span>
+            <span class="switch-label">Subtítulos animados</span>
+          </label>
+          <label class="switch">
+            <input id="emojis" type="checkbox" checked />
+            <span class="slider"></span>
+            <span class="switch-label">Emojis automáticos</span>
+          </label>
+          <label class="switch">
+            <input id="hooks" type="checkbox" checked />
+            <span class="slider"></span>
+            <span class="switch-label">Hook en pantalla</span>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Música de fondo <small>(opcional)</small></span>
+          <div class="music-row">
+            <select id="musicSelect"><option value="">Sin música</option></select>
+            <label class="btn ghost tiny">
+              Subir
+              <input id="musicUpload" type="file" accept="audio/*" hidden />
+            </label>
+          </div>
+        </label>
+
+        <button class="btn primary big" id="submitBtn" type="submit">
+          Generar clips
+        </button>
+      </form>
+
+      <div class="history">
+        <h3>Historial</h3>
+        <ul id="historyList"><li class="muted">Sin trabajos todavía</li></ul>
+      </div>
+    </section>
+
+    <section class="panel result-panel" id="resultPanel">
+      <div class="empty" id="emptyState">
+        <div class="empty-icon">✨</div>
+        <h2>Pega un enlace y deja que la IA haga el resto</h2>
+        <p>Descarga el video, transcribe con timestamps por palabra, elige los mejores momentos, los recorta en vertical con seguimiento de rostro, quema subtítulos animados y redacta todo el pack SEO.</p>
+        <ul class="features">
+          <li>⚡ Cortes exactos al milisegundo</li>
+          <li>🎯 Encuadre 9:16 con detección de rostro</li>
+          <li>💬 Subtítulos palabra por palabra</li>
+          <li>🔍 Títulos, descripción, tags y hashtags</li>
+        </ul>
+      </div>
+
+      <div class="progress-view hidden" id="progressView">
+        <div class="progress-head">
+          <h2 id="progressStage">Preparando…</h2>
+          <span class="progress-pct" id="progressPct">0%</span>
+        </div>
+        <div class="bar"><div class="bar-fill" id="barFill"></div></div>
+        <div class="steps" id="steps"></div>
+        <details class="logs">
+          <summary>Ver registro</summary>
+          <pre id="logBox"></pre>
+        </details>
+      </div>
+
+      <div class="results hidden" id="resultsView">
+        <div class="results-head">
+          <div>
+            <h2 id="resultsTitle">Clips listos</h2>
+            <p class="muted" id="resultsMeta"></p>
+          </div>
+          <a class="btn ghost" id="zipBtn" href="#">⬇ Descargar todo (ZIP)</a>
+          <button class="btn ghost" id="rerenderBtn" type="button" title="Vuelve a montar los clips con el encuadre y estilo actuales, sin re-descargar ni transcribir">↻ Re-render</button>
+        </div>
+        <div class="warning hidden" id="channelWarning"></div>
+        <div class="grid" id="clipsGrid"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

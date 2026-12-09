@@ -1,0 +1,412 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  form: $("jobForm"),
+  url: $("url"),
+  context: $("context"),
+  clips: $("clips"),
+  ratio: $("ratio"),
+  subtitles: $("subtitles"),
+  emojis: $("emojis"),
+  hooks: $("hooks"),
+  captionStyle: $("captionStyle"),
+  layout: $("layout"),
+  musicSelect: $("musicSelect"),
+  musicUpload: $("musicUpload"),
+  submitBtn: $("submitBtn"),
+  statusPills: $("statusPills"),
+  emptyState: $("emptyState"),
+  progressView: $("progressView"),
+  progressStage: $("progressStage"),
+  progressPct: $("progressPct"),
+  barFill: $("barFill"),
+  steps: $("steps"),
+  logBox: $("logBox"),
+  resultsView: $("resultsView"),
+  resultsTitle: $("resultsTitle"),
+  resultsMeta: $("resultsMeta"),
+  channelWarning: $("channelWarning"),
+  clipsGrid: $("clipsGrid"),
+  zipBtn: $("zipBtn"),
+  historyList: $("historyList"),
+};
+
+const STEPS = [
+  { key: "Descargando", label: "Descarga" },
+  { key: "Transcribiendo", label: "Transcripción" },
+  { key: "Seleccionando", label: "Análisis IA" },
+  { key: "Renderizando", label: "Render 9:16" },
+  { key: "Completado", label: "Listo" },
+];
+
+let config = null;
+let pollTimer = null;
+let currentJobId = null;
+
+/* ---------------- utils ---------------- */
+
+function toast(msg) {
+  let el = document.querySelector(".toast");
+  if (!el) {
+    el = document.createElement("div");
+    el.className = "toast";
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove("show"), 2200);
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Copiado al portapapeles");
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+    toast("Copiado");
+  }
+}
+
+function fmtTime(sec) {
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, "0")}`;
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/* ---------------- config ---------------- */
+
+async function loadConfig() {
+  try {
+    const res = await fetch("/api/config");
+    config = await res.json();
+  } catch {
+    els.statusPills.innerHTML = '<span class="pill off">Servidor no disponible</span>';
+    return;
+  }
+
+  const pills = [];
+  pills.push(config.hasASR
+    ? `<span class="pill ok">🎙 Transcripción: ${escapeHtml(config.asr.model)}</span>`
+    : `<span class="pill off">🎙 Falta clave ASR</span>`);
+  pills.push(config.hasLLM
+    ? `<span class="pill ok">🧠 IA: ${escapeHtml(config.llm.model)}</span>`
+    : `<span class="pill off">🧠 Modo local (sin IA)</span>`);
+  els.statusPills.innerHTML = pills.join("");
+
+  els.musicSelect.innerHTML = '<option value="">Sin música</option>' +
+    (config.musicFiles || []).map((f) => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`).join("");
+
+  if (config.defaults?.clips) els.clips.value = config.defaults.clips;
+}
+
+/* ---------------- submit ---------------- */
+
+els.form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  els.submitBtn.disabled = true;
+  els.submitBtn.textContent = "Iniciando…";
+
+  try {
+    const res = await fetch("/api/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: els.url.value.trim(),
+        options: {
+          clips: Number(els.clips.value) || 5,
+          ratio: els.ratio.value,
+          subtitles: els.subtitles.checked,
+          emojis: els.emojis.checked,
+          hooks: els.hooks.checked,
+          captionStyle: els.captionStyle.value,
+          layout: els.layout.value,
+          context: els.context.value.trim(),
+          music: els.musicSelect.value || null,
+        },
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "No se pudo iniciar el trabajo");
+    startTracking(data.id);
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    els.submitBtn.disabled = false;
+    els.submitBtn.textContent = "Generar clips";
+  }
+});
+
+els.musicUpload.addEventListener("change", async () => {
+  const file = els.musicUpload.files?.[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  toast("Subiendo música…");
+  try {
+    const res = await fetch("/api/music", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Error al subir");
+    await loadConfig();
+    els.musicSelect.value = data.name;
+    toast("Música añadida");
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+/* ---------------- tracking ---------------- */
+
+function startTracking(id) {
+  currentJobId = id;
+  els.emptyState.classList.add("hidden");
+  els.resultsView.classList.add("hidden");
+  els.progressView.classList.remove("hidden");
+  renderSteps(null);
+  poll();
+  clearInterval(pollTimer);
+  pollTimer = setInterval(poll, 2000);
+}
+
+async function poll() {
+  if (!currentJobId) return;
+  let job;
+  try {
+    const res = await fetch(`/api/jobs/${currentJobId}`);
+    if (!res.ok) throw new Error("Trabajo no encontrado");
+    job = await res.json();
+  } catch (err) {
+    clearInterval(pollTimer);
+    return;
+  }
+
+  els.progressStage.textContent = job.stage || "Procesando…";
+  els.progressPct.textContent = `${job.progress || 0}%`;
+  els.barFill.style.width = `${job.progress || 0}%`;
+  renderSteps(job);
+
+  if (job.logs?.length) {
+    els.logBox.textContent = job.logs.join("\n");
+    els.logBox.scrollTop = els.logBox.scrollHeight;
+  }
+
+  if (job.status === "done") {
+    clearInterval(pollTimer);
+    els.progressView.classList.add("hidden");
+    renderResults(job);
+    loadHistory();
+  } else if (job.status === "error") {
+    clearInterval(pollTimer);
+    els.progressStage.textContent = "Ocurrió un error";
+    els.progressPct.textContent = "✕";
+    els.barFill.style.width = "100%";
+    els.barFill.style.background = "var(--bad)";
+    els.logBox.textContent = (job.logs || []).join("\n") + "\n\n" + (job.error || "");
+    loadHistory();
+  }
+}
+
+function renderSteps(job) {
+  const stage = job?.stage || "";
+  const status = job?.status;
+  let activeIdx = STEPS.findIndex((s) => stage.toLowerCase().includes(s.key.toLowerCase()));
+  if (status === "done") activeIdx = STEPS.length - 1;
+  if (stage.toLowerCase().includes("transcrip")) activeIdx = Math.max(activeIdx, 1);
+  if (stage.toLowerCase().includes("seleccion") || stage.toLowerCase().includes("anali")) activeIdx = Math.max(activeIdx, 2);
+
+  els.steps.innerHTML = STEPS.map((s, i) => {
+    let cls = "step";
+    if (status === "done" || i < activeIdx) cls += " done";
+    else if (i === activeIdx) cls += " active";
+    return `<span class="${cls}"><span class="dot"></span>${s.label}</span>`;
+  }).join("");
+}
+
+/* ---------------- results ---------------- */
+
+function renderResults(job) {
+  els.resultsView.classList.remove("hidden");
+  els.emptyState.classList.add("hidden");
+
+  const title = job.meta?.title || "Clips generados";
+  els.resultsTitle.textContent = job.clips.length ? `${job.clips.length} clips listos` : "Sin clips";
+  els.resultsMeta.textContent = [title, job.niche && `Nicho: ${job.niche}`, job.tone && `Tono: ${job.tone}`,
+    job.provider === "local" ? "Selección local" : "Selección con IA"].filter(Boolean).join("  ·  ");
+
+  if (job.channelWarning) {
+    els.channelWarning.classList.remove("hidden");
+    els.channelWarning.textContent = "⚠ " + job.channelWarning;
+  } else {
+    els.channelWarning.classList.add("hidden");
+  }
+
+  els.zipBtn.href = `/api/jobs/${job.id}/zip`;
+  els.clipsGrid.innerHTML = job.clips.map((clip) => clipCard(clip)).join("");
+
+  els.clipsGrid.querySelectorAll(".tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      const card = tab.closest(".clip-card");
+      card.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === tab));
+      card.querySelectorAll(".tab-pane").forEach((p) => p.classList.toggle("hidden", p.dataset.pane !== tab.dataset.tab));
+    });
+  });
+
+  els.clipsGrid.querySelectorAll(".copy").forEach((btn) => {
+    btn.addEventListener("click", () => copyText(btn.dataset.copy || ""));
+  });
+}
+
+function clipCard(clip) {
+  const score = clip.score || 0;
+  const scoreCls = score >= 80 ? "high" : score >= 60 ? "mid" : "";
+  const video = clip.video;
+
+  const titles = clip.titles?.length ? clip.titles : [clip.title].filter(Boolean);
+  const tagPack = clip.tagPack || { blocks: [], joined: "" };
+
+  const titlesHtml = titles.map((t, i) =>
+    `<div class="opt"><span>${escapeHtml(t)}</span><button class="copy" data-copy="${escapeHtml(t)}">Copiar</button></div>`
+  ).join("");
+
+  const tagsHtml = tagPack.blocks.map((b) =>
+    `<div class="tag-block"><b>${escapeHtml(b.name)}</b><div class="chips">${
+      b.tags.map((t) => `<span class="chip">${escapeHtml(t)}</span>`).join("")
+    }</div></div>`
+  ).join("") +
+    `<button class="btn ghost tiny" style="width:100%;margin-top:6px" data-copy="${escapeHtml(tagPack.joined)}">Copiar todas las etiquetas</button>`;
+
+  const hashtagsHtml = `<div class="chips">${
+    (clip.hashtags || []).map((h) => `<span class="chip hash">${escapeHtml(h)}</span>`).join("")
+  }</div><button class="btn ghost tiny" style="width:100%;margin-top:6px" data-copy="${escapeHtml((clip.hashtags || []).join(" "))}">Copiar hashtags</button>`;
+
+  return `
+  <article class="clip-card">
+    <div class="clip-video">
+      <span class="score-badge ${scoreCls}">★ ${score}</span>
+      ${video
+        ? `<video src="${video.url}" poster="${video.thumb || ""}" controls playsinline preload="metadata"></video>`
+        : `<div class="muted" style="padding:20px;text-align:center">Clip no renderizado<br><small>${escapeHtml(clip.reason || "")}</small></div>`}
+    </div>
+    <div class="clip-body">
+      <div class="clip-time">
+        <span>⏱ ${fmtTime(clip.start)} – ${fmtTime(clip.end)}</span>
+        ${video?.tracked ? "<span>· rostro detectado</span>" : ""}
+        ${video?.width ? `<span>· ${video.width}×${video.height}</span>` : ""}
+      </div>
+      <div class="clip-hook">“${escapeHtml(clip.hook || clip.title)}”</div>
+      <div class="tabs">
+        <div class="tab active" data-tab="titles">Títulos</div>
+        <div class="tab" data-tab="desc">Descripción</div>
+        <div class="tab" data-tab="tags">Etiquetas</div>
+        <div class="tab" data-tab="hash">Hashtags</div>
+      </div>
+      <div class="tab-pane tab-body" data-pane="titles">${titlesHtml}</div>
+      <div class="tab-pane tab-body hidden" data-pane="desc">
+        <div style="white-space:pre-wrap;margin-bottom:8px">${escapeHtml(clip.description || "")}</div>
+        <button class="btn ghost tiny" style="width:100%" data-copy="${escapeHtml(clip.description || "")}">Copiar descripción</button>
+      </div>
+      <div class="tab-pane tab-body hidden" data-pane="tags">${tagsHtml}</div>
+      <div class="tab-pane tab-body hidden" data-pane="hash">${hashtagsHtml}</div>
+      <div class="clip-actions">
+        ${video ? `<a class="btn primary" href="${video.url}" download="clip-${clip.index}.mp4">⬇ Descargar</a>` : ""}
+      </div>
+    </div>
+  </article>`;
+}
+
+/* ---------------- history ---------------- */
+
+async function loadHistory() {
+  try {
+    const res = await fetch("/api/jobs");
+    const jobs = await res.json();
+    if (!jobs.length) {
+      els.historyList.innerHTML = '<li class="muted">Sin trabajos todavía</li>';
+      return;
+    }
+    els.historyList.innerHTML = jobs.map((j) => `
+      <li data-id="${j.id}">
+        <span class="h-title">${escapeHtml(j.title || "Video")}</span>
+        <span class="h-status ${j.status}">${
+          j.status === "done" ? `${j.clips} clips` : j.status === "error" ? "error" : `${j.progress}%`
+        }</span>
+      </li>`).join("");
+
+    els.historyList.querySelectorAll("li[data-id]").forEach((li) => {
+      li.addEventListener("click", () => openJob(li.dataset.id));
+    });
+  } catch {}
+}
+
+async function openJob(id) {
+  try {
+    const res = await fetch(`/api/jobs/${id}`);
+    const job = await res.json();
+    if (!res.ok) throw new Error(job.error);
+    if (job.status === "done") {
+      currentJobId = id;
+      els.progressView.classList.add("hidden");
+      renderResults(job);
+    } else if (job.status === "error") {
+      currentJobId = id;
+      els.resultsView.classList.add("hidden");
+      els.progressView.classList.remove("hidden");
+      els.progressStage.textContent = "Error";
+      els.progressPct.textContent = "✕";
+      els.logBox.textContent = (job.logs || []).join("\n") + "\n\n" + (job.error || "");
+    } else {
+      startTracking(id);
+    }
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+/* ---------------- init ---------------- */
+
+els.rerenderBtn?.addEventListener("click", async () => {
+  if (!currentJobId) return;
+  els.rerenderBtn.disabled = true;
+  try {
+    const res = await fetch(`/api/jobs/${currentJobId}/rerender`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        options: {
+          ratio: els.ratio.value,
+          subtitles: els.subtitles.checked,
+          emojis: els.emojis.checked,
+          hooks: els.hooks.checked,
+          captionStyle: els.captionStyle.value,
+          layout: els.layout.value,
+        },
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "No se pudo re-renderizar");
+    startTracking(currentJobId);
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    els.rerenderBtn.disabled = false;
+  }
+});
+
+loadConfig();
+loadHistory();

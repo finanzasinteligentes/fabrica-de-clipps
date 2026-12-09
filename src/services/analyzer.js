@@ -1,0 +1,493 @@
+"use strict";
+
+const config = require("../config");
+
+/** Detecta la tematica del video a partir de titulo, descripcion y contexto del usuario. */
+function detectTheme(meta, context = "") {
+  const text = `${meta.title || ""} ${meta.uploader || ""} ${meta.description || ""} ${context}`.toLowerCase();
+
+  const themes = {
+    trading: ["trading", "gráfico", "grafico", "vela", "velas", "soporte", "resistencia", "mt5", "trader", "precio", "compra", "venta", "stop loss", "take profit", "patrón", "patron", "indicador", "cecha", "cecha japonesa"],
+    frutinovelas: ["frutinovela", "fruta", "telenovela", "drama", "infidelidad", "traicion", "mentira", "secreto", "novela", "chisme", "pelea", "grito", "llanto"],
+    videogames: ["videojuego", "juego", "gaming", "partida", "nivel", "boss", "gameplay", "stream", "fortnite", "minecraft", "call of duty", "fifa", "ea sports", "roblox"],
+    podcast: ["podcast", "entrevista", "hablante", "invitado", "conversacion", "charla", "testimonio", "historia", "relato"],
+    horror: ["terror", "paranormal", "fantasma", "susto", "miedo", "escalofrio", "misterio", "oculto"],
+    gamers: ["gamer", "jugador", "partida", "live", "directo", "comentario"],
+  };
+
+  for (const [theme, keywords] of Object.entries(themes)) {
+    if (keywords.some((k) => text.includes(k))) return theme;
+  }
+  return "general";
+}
+
+/** Instrucciones específicas del SYSTEM_PROMPT por temática. */
+function themeInstructions(theme) {
+  const base = `- Elige momentos AUTOCONTENIDOS: gancho claro al inicio y cierre de idea al final. Nada que empiece o termine a mitad de frase.
+- No repitas clips ni los solapes. Cada clip debe tener principio, nudo y desenlace propios.
+- Duracion de cada clip entre 15 y 70 segundos.
+- No inventes hechos, nombres ni tiempos. Usa solo lo que aparece en la transcripcion.`;
+
+  const specific = {
+    trading: `- Tema: TRADING / FINANZAS. El foco es el GRAFICO y el CURSOR del mouse, NO el rostro.
+- No recortes el grafico hasta dejarlo ilegible. Mantén el precio, las velas y los niveles visibles.
+- Si hay rostro de webcam en una esquina, usalo en un panel pequeño arriba; el grafico ocupa el resto.
+- Prioriza: puntos de entrada/salida, roturas de soporte/resistencia, patrones de velas, senales de compra/venta.`,
+    frutinovelas: `- Tema: FRUTINOVELA / DRAMA. El foco son los PERSONAJES y sus reacciones.
+- NO acerques demasiado la camara: mantén el rostro con espacio alrededor para que se vea la expresion completa y el contexto.
+- Prioriza: momentos de revelacion, enfrentamientos, llanto, gritos, giros inesperados, confesiones.
+- Cada clip debe contar una mini-historia con inicio, conflicto y cierre emocional.`,
+    videogames: `- Tema: VIDEOJUEGOS / GAMING. El foco es la ACCION en pantalla, no el rostro.
+- Usa el video completo (pantalla) sin recortar zonas importantes del juego.
+- Prioriza: jugadas epicas, muertes graciosas, bugs, victorias, momentos de tension, reacciones del jugador.`,
+    podcast: `- Tema: PODCAST / ENTREVISTA. El foco es el HABLANTE ACTIVO.
+- Sigue al rostro de quien habla en cada momento; cambia al invitado cuando responda.
+- Prioriza: citas memorables, historias interesantes, conclusiones, momentos de risa o sorpresa.
+- Evita cortar a mitad de frase; deja que la idea se complete.`,
+    horror: `- Tema: TERROR / PARANORMAL. El foco es la ATMOSFERA y el SUSTO.
+- No recortes tanto que pierdas el contexto de la escena.
+- Prioriza: apariciones, ruidos, revelaciones escalofriantes, finales impactantes.`,
+    gamers: `- Tema: GAMERS / STREAMING. El foco es el JUGADOR y su reaccion.
+- Prioriza: jugadas, rages, victorias, momentos graciosos con la comunidad.`,
+  };
+
+  return (specific[theme] || `- Tema: GENERAL. Prioriza emocion, conflicto, revelacion o humor.`) + "\n" + base;
+}
+
+const SYSTEM_PROMPT = `Eres un editor senior de clips virales y especialista SEO de video (YouTube Shorts, TikTok, Reels).
+Tu trabajo: leer la transcripcion con marcas de tiempo de un video y seleccionar los mejores momentos para clips verticales.
+${themeInstructions("general")}
+- Devuelve SOLO JSON valido, sin markdown.`;
+
+function buildUserPrompt({ transcript, meta, options, theme }) {
+  const nicheHint = theme === "general" ? "Detecta el nicho segun el contenido." : `El nicho ya se sabe: ${theme}. Aplica las reglas de ese tema.`;
+
+  return `VIDEO: ${meta.title || "(sin titulo)"}
+CANAL / AUTOR: ${meta.uploader || "(desconocido)"}
+DESCRIPCION ORIGINAL: ${(meta.description || "").slice(0, 600) || "(vacia)"}
+CONTEXTO EXTRA DEL USUARIO: ${options.context || "(ninguno)"}
+TEMA DETECTADO: ${theme}
+${nicheHint}
+
+TRANSCRIPCION CON TIEMPOS (formato [segundo] texto):
+${transcript}
+
+TAREA:
+1. Confirma o corrige el nicho y el tono del contenido.
+2. Selecciona los ${options.count} mejores momentos para clips (si hay menos momentos buenos, devuelve los que haya).
+3. Cada clip debe ser AUTOCONTENIDO: gancho claro al inicio y cierre al final. Ningún clip entrecortado o sin sentido.
+4. Para cada clip genera su paquete SEO completo en espanol neutro.
+
+RESPONDE EXACTAMENTE CON ESTE JSON:
+{
+  "niche": "nicho detectado en pocas palabras",
+  "tone": "tono dominante",
+  "channelWarning": null o "advertencia breve si el tema no encaja con el canal",
+  "theme": "${theme}",
+  "clips": [
+    {
+      "start": 12.4,
+      "end": 48.9,
+      "score": 0-100,
+      "hook": "frase textual o parafrasis corta del gancho en los primeros 3s",
+      "reason": "por que este clip retiene y se comparte",
+      "title": "titulo principal <= 65 caracteres",
+      "titles": ["opcion SEO directa", "opcion gancho emocional", "opcion capitulo/compilacion"],
+      "description": "parrafo gancho de 2-3 lineas con palabras clave naturales, saltos de linea \\n, CTA breve para comentar/suscribir y al final una linea con 4-6 hashtags",
+      "hashtags": ["#ejemplo1", "#ejemplo2", "#ejemplo3", "#ejemplo4"],
+      "tags": {
+        "identity": ["3-4 etiquetas del nicho/formato"],
+        "protagonists": ["2-4 protagonistas, personajes, juegos o entidades del clip"],
+        "conflict": ["2-4 etiquetas de conflicto/tema/accion"],
+        "format": ["2-3 etiquetas de formato (shorts, viral, etc.)"]
+      }
+    }
+  ]
+}
+Los tiempos deben corresponder a la transcripcion. No repitas clips ni los solapes.`;
+}
+
+function compactTranscript(segments, maxChars = Number(process.env.LLM_MAX_TRANSCRIPT_CHARS) || 16000) {
+  const lineFor = (seg) => `[${seg.start.toFixed(1)}] ${seg.text.replace(/\s+/g, " ").trim()}`;
+
+  let lines = segments.map(lineFor);
+  if (lines.join("\n").length <= maxChars) return lines.join("\n");
+
+  // Fusiona segmentos en bloques de ~6 s
+  const merged = [];
+  let bucket = null;
+  for (const seg of segments) {
+    if (!bucket || seg.start - bucket.start > 6) {
+      if (bucket) merged.push(bucket);
+      bucket = { start: seg.start, end: seg.end, text: seg.text };
+    } else {
+      bucket.end = seg.end;
+      bucket.text += " " + seg.text;
+    }
+  }
+  if (bucket) merged.push(bucket);
+  lines = merged.map(lineFor);
+
+  // Si aun es demasiado largo, muestrea de forma uniforme TODO el video
+  const total = lines.join("\n").length;
+  if (total > maxChars) {
+    const keep = Math.max(20, Math.floor(lines.length * (maxChars / total)));
+    const step = lines.length / keep;
+    const sampled = [];
+    for (let i = 0; i < keep; i++) sampled.push(lines[Math.min(lines.length - 1, Math.floor(i * step))]);
+    lines = sampled;
+  }
+
+  return lines.join("\n").slice(0, maxChars);
+}
+
+async function callLLM(messages, log = () => {}) {
+  const { baseUrl, apiKey, model } = config.llm;
+  if (!apiKey) return null;
+
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 180000);
+    try {
+      const res = await fetch(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.5,
+          response_format: { type: "json_object" },
+          messages,
+        }),
+        signal: controller.signal,
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        return parseJsonLoose(data.choices?.[0]?.message?.content || "");
+      }
+
+      const text = await res.text().catch(() => "");
+      lastError = new Error(`IA respondio ${res.status}: ${text.slice(0, 300)}`);
+      const retryable = res.status === 429 || res.status === 408 || res.status >= 500;
+      if (!retryable) throw lastError;
+
+      const retryAfter = Number(res.headers.get("retry-after"));
+      const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+        ? retryAfter * 1000
+        : Math.min(30000, 3000 * Math.pow(2, attempt));
+      log(`Limite de la IA alcanzado (${res.status}). Reintentando en ${Math.round(waitMs / 1000)}s...`);
+      await new Promise((r) => setTimeout(r, waitMs));
+    } catch (err) {
+      lastError = err;
+      if (attempt === 2) throw err;
+      await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastError;
+}
+
+function parseJsonLoose(text) {
+  if (!text) return null;
+  const cleaned = text.replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {}
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    try { return JSON.parse(cleaned.slice(start, end + 1)); } catch {}
+  }
+  return null;
+}
+
+/* ---------------- Fallback local sin IA ---------------- */
+
+const HOOK_WORDS = /\b(increible|nunca|jamas|secreto|error|verdad|mentira|peligro|mejor|peor|gratis|dinero|traicion|increible|brutal|epico|locura|problema|porque|resulta|al final|de repente|ojo|atencion|nadie|todos|exclusivo)\b/gi;
+
+function heuristicClips(segments, options, duration) {
+  const maxS = Math.min(options.maxSeconds || config.defaults.maxClipSeconds, duration);
+  const minS = options.minSeconds || config.defaults.minClipSeconds;
+  const windows = [];
+
+  for (let i = 0; i < segments.length; i++) {
+    if (segments[i].end - segments[i].start > maxS) continue;
+    const start = segments[i].start;
+    const target = Math.min(maxS, Math.max(minS + 4, 32));
+    let j = i;
+    while (j + 1 < segments.length && segments[j].end - start < target) j++;
+    const end = Math.min(segments[j].end + 0.25, duration, start + maxS);
+    if (end - start < minS) continue;
+
+    const text = segments.slice(i, j + 1).map((s) => s.text).join(" ");
+    const words = text.split(/\s+/).filter(Boolean).length;
+    const secs = Math.max(1, end - start);
+    let score = Math.min(60, Math.round((words / secs) * 18));
+    score += Math.min(12, (text.match(/[!?]/g) || []).length * 3);
+    score += Math.min(18, (text.match(HOOK_WORDS) || []).length * 4);
+    score += text.includes("?") ? 5 : 0;
+
+    windows.push({ start, end, score: Math.min(98, score), text });
+  }
+
+  windows.sort((a, b) => b.score - a.score);
+  const picked = [];
+  for (const w of windows) {
+    if (picked.length >= options.count) break;
+    const overlap = picked.some((p) => {
+      const shared = Math.min(w.end, p.end) - Math.max(w.start, p.start);
+      return shared > 0.5 * Math.min(w.end - w.start, p.end - p.start);
+    });
+    if (!overlap) picked.push(w);
+  }
+  picked.sort((a, b) => a.start - b.start);
+
+  return picked.map((w) => {
+    const first = w.text.split(/\s+/).slice(0, 12).join(" ");
+    const clean = first.replace(/[^\p{L}\p{N}\s#]/gu, "").trim();
+    return {
+      start: round(w.start),
+      end: round(w.end),
+      score: w.score,
+      hook: clean,
+      reason: "Seleccion local por densidad de palabras y carga emocional (sin IA).",
+      title: clean.slice(0, 65),
+      titles: [clean.slice(0, 65), `Esto paso: ${clean.slice(0, 50)}`, `Mejores momentos: ${clean.slice(0, 48)}`],
+      description: `${clean}.\n\nDeja tu opinion en los comentarios y suscribete para mas.\n\n#shorts #viral #clip`,
+      hashtags: ["#shorts", "#viral", "#clip"],
+      tags: {
+        identity: ["clips", "shorts", "mejores momentos"],
+        protagonists: [],
+        conflict: ["momentos virales"],
+        format: ["shorts", "vertical"],
+      },
+    };
+  });
+}
+
+/* ---------------- Ajuste a limites reales de palabra/frase ---------------- */
+
+/**
+ * "Snap" de los cortes a los limites reales del habla para que la IA no corte
+ * a mitad de palabra ni deje silencios muertos. Esta es la diferencia de calidad:
+ * el clip empieza justo cuando arranca la frase y termina al cerrarla.
+ */
+function refineBoundaries(clips, words, segments, duration) {
+  if (!Array.isArray(words) || !words.length) return clips;
+
+  const w = words
+    .filter((x) => x && Number.isFinite(x.start) && Number.isFinite(x.end) && x.word)
+    .map((x) => ({ start: x.start, end: x.end, word: x.word }))
+    .sort((a, b) => a.start - b.start);
+  if (!w.length) return clips;
+
+  const segEnds = (segments || [])
+    .filter((s) => Number.isFinite(s.end))
+    .map((s) => s.end)
+    .sort((a, b) => a - b);
+
+  const snapStart = (t) => {
+    // Palabra cuyo inicio cae justo antes o en t (evita cortar la primera palabra)
+    let best = null;
+    for (const x of w) {
+      if (x.start <= t + 0.4) best = x;
+      else break;
+    }
+    if (!best) best = w[0];
+    return Math.max(0, best.start - 0.08);
+  };
+
+  const snapEnd = (t) => {
+    // Preferir el final de una frase completa dentro de +/-2 s
+    let bestSeg = null;
+    for (const e of segEnds) {
+      if (Math.abs(e - t) <= 2 && (!bestSeg || Math.abs(e - t) < Math.abs(bestSeg - t))) bestSeg = e;
+    }
+    if (bestSeg !== null) return Math.min(duration, bestSeg + 0.15);
+
+    // Si no, cerrar la palabra mas cercana (sin cortarla)
+    let best = null;
+    for (const x of w) {
+      if (x.end <= t + 2 && x.end >= t - 2) {
+        if (!best || Math.abs(x.end - t) < Math.abs(best.end - t)) best = x;
+      }
+    }
+    if (best) return Math.min(duration, best.end + 0.28);
+    return t;
+  };
+
+  const minS = 8;
+  const maxS = 90;
+
+  return clips.map((clip) => {
+    let start = snapStart(clip.start);
+    let end = snapEnd(clip.end);
+
+    // No encoger demasiado ni pasarse del maximo
+    if (clip.end - start < minS) start = Math.max(0, clip.start);
+    if (end - start > maxS) end = start + maxS;
+    if (end - start < 6) return clip;
+
+    return { ...clip, start: round(start), end: round(end) };
+  });
+}
+
+function round(n) {
+  return Math.round(n * 10) / 10;
+}
+
+/* ---------------- Normalizacion ---------------- */
+
+function normalizeClips(raw, { duration, options }) {
+  const maxS = Math.min(options.maxSeconds || config.defaults.maxClipSeconds, duration);
+  const minS = options.minSeconds || config.defaults.minClipSeconds;
+  const clips = [];
+
+  for (const c of Array.isArray(raw) ? raw : []) {
+    let start = Number(c.start);
+    let end = Number(c.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+    start = Math.max(0, start);
+    end = Math.min(duration, end);
+    if (end - start < 8) continue;
+    if (end - start > maxS) end = start + maxS;
+    if (end - start < minS) continue;
+
+    const tags = c.tags || {};
+    clips.push({
+      start: round(start),
+      end: round(end),
+      score: Math.max(0, Math.min(100, Math.round(Number(c.score) || 70))),
+      hook: String(c.hook || "").slice(0, 240),
+      reason: String(c.reason || "").slice(0, 400),
+      title: String(c.title || "").slice(0, 100),
+      titles: (Array.isArray(c.titles) ? c.titles : []).map((t) => String(t).slice(0, 100)).slice(0, 3),
+      description: String(c.description || ""),
+      hashtags: (Array.isArray(c.hashtags) ? c.hashtags : []).map(normalizeHashtag).filter(Boolean).slice(0, 8),
+      tags: {
+        identity: asTagArray(tags.identity),
+        protagonists: asTagArray(tags.protagonists),
+        conflict: asTagArray(tags.conflict),
+        format: asTagArray(tags.format),
+      },
+    });
+  }
+
+  clips.sort((a, b) => a.start - b.start);
+  return clips.slice(0, options.count);
+}
+
+function asTagArray(v) {
+  if (!Array.isArray(v)) return [];
+  return v.map((t) => String(t).toLowerCase().trim().replace(/^#/, "")).filter(Boolean).slice(0, 6);
+}
+
+function normalizeHashtag(h) {
+  const clean = String(h).trim();
+  if (!clean) return "";
+  return clean.startsWith("#") ? clean : `#${clean.replace(/\s+/g, "")}`;
+}
+
+function consolidateTags(tags) {
+  const blocks = [
+    ["Identidad", tags.identity],
+    ["Protagonistas", tags.protagonists],
+    ["Conflicto", tags.conflict],
+    ["Formato", tags.format],
+  ];
+  const seen = new Set();
+  const ordered = [];
+  for (const [, list] of blocks) {
+    for (const t of list) {
+      if (!seen.has(t)) { seen.add(t); ordered.push(t); }
+    }
+  }
+  return {
+    blocks: blocks.map(([name, list]) => ({ name, tags: list })),
+    joined: ordered.join(", "),
+  };
+}
+
+/**
+ * Analiza la transcripcion y devuelve nicho, advertencia y clips con SEO.
+ */
+async function analyze({ segments, words, meta, options, duration, log = () => {} }) {
+  const transcript = compactTranscript(segments);
+  const opts = { ...config.defaults, ...options };
+
+  // Detectar la tematica para aplicar instrucciones específicas
+  const theme = detectTheme(meta, options.context);
+
+  const finalize = (payload) => {
+    let clips = refineBoundaries(payload.clips, words, segments, duration);
+    clips = dedupeClips(clips);
+    return { ...payload, clips };
+  };
+
+  const systemPrompt = themeInstructions(theme) + "\n- Devuelve SOLO JSON valido, sin markdown.";
+
+  if (config.llm.apiKey) {
+    try {
+      log("Analizando momentos virales con IA...");
+      const raw = await callLLM([
+        { role: "system", content: systemPrompt },
+        { role: "user", content: buildUserPrompt({ transcript, meta, options: opts, theme }) },
+      ], log);
+      if (raw && Array.isArray(raw.clips) && raw.clips.length) {
+        const clips = normalizeClips(raw.clips, { duration, options: opts });
+        if (clips.length) {
+          log(`IA seleciono ${clips.length} clips (tema: ${theme}).`);
+          return finalize({
+            niche: String(raw.niche || theme).slice(0, 120),
+            tone: String(raw.tone || "").slice(0, 120),
+            theme,
+            channelWarning: raw.channelWarning ? String(raw.channelWarning).slice(0, 400) : null,
+            provider: "ia",
+            clips,
+          });
+        }
+      }
+      log("La IA no devolvio clips validos. Usando seleccion local...");
+    } catch (err) {
+      log(`Aviso IA: ${err.message}. Usando seleccion local...`);
+    }
+  } else {
+    log("Sin clave de IA configurada. Usando seleccion local por reglas...");
+  }
+
+  const clips = heuristicClips(segments, opts, duration);
+  log(`Seleccion local genero ${clips.length} clips (tema: ${theme}).`);
+  return finalize({
+    niche: theme,
+    tone: "",
+    theme,
+    channelWarning: null,
+    provider: "local",
+    clips,
+  });
+}
+
+/** Elimina solapamientos dejando los clips ordenados en el tiempo. */
+function dedupeClips(clips) {
+  const sorted = clips.slice().sort((a, b) => a.start - b.start);
+  const out = [];
+  for (const clip of sorted) {
+    const prev = out[out.length - 1];
+    if (prev && clip.start < prev.end - 0.5) {
+      // Recorta el inicio del nuevo para que no repita el anterior
+      if (prev.end + 1 < clip.end) {
+        out.push({ ...clip, start: round(prev.end + 0.4) });
+      }
+      continue;
+    }
+    out.push(clip);
+  }
+  return out;
+}
+
+module.exports = { analyze, consolidateTags };
