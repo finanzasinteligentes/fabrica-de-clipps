@@ -1,0 +1,32 @@
+# See https://github.com/github/gitignore/blob/main/node.gitignore for Node best practices
+node_modules/
+
+# See https://github.com/github/gitignore/blob/main/Windows.gitignore for Windows best practices
+User-Environments/
+
+# Pruebas y cobertura
+/.nyc_output/
+/coverage/
+
+# Archivos generados por el programa
+/data/jobs/**/*
+/data/logs/**
+/data/lastjob.txt
+
+# Caché de transcripción global
+/data/models/**
+
+# Archivos temporales de scripts
+/scripts/test-*.js
+/scripts/patch.js
+
+# Logs de desarrollo
+/server.log
+/server.err.log
+
+# Archivos ZIP de salida (generados por usuario)
+/*.zip
+
+# .env local (no subir claves a repo)
+!.env.example
+.env
