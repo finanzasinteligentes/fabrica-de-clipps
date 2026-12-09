@@ -8,12 +8,13 @@ User-Environments/
 /.nyc_output/
 /coverage/
 
-# Archivos generados por el programa
+# Archivos generados por el programa (TODOS los de data/)
+/data/
 /data/jobs/**/*
 /data/logs/**
 /data/lastjob.txt
 
-# Caché de transcripción global
+# CachAc de transcripciA3n global
 /data/models/**
 
 # Archivos temporales de scripts
@@ -30,3 +31,6 @@ User-Environments/
 # .env local (no subir claves a repo)
 !.env.example
 .env
+
+# Logs de npm
+/npm.log
