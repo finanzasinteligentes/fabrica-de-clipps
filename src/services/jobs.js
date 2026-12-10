@@ -220,6 +220,11 @@ function rerenderJob(id, overrides = {}) {
     throw new Error("El trabajo sigue en proceso. Espera a que termine.");
   }
   const o = overrides || {};
+  const prevMin = Number(job.options.minSeconds) || config.defaults.minClipSeconds;
+  const prevMax = Number(job.options.maxSeconds) || config.defaults.maxClipSeconds;
+  const nextMin = Number(o.minSeconds) || prevMin;
+  const nextMax = Number(o.maxSeconds) || prevMax;
+  const durationChanged = nextMin !== prevMin || nextMax !== prevMax;
   job.options = {
     ...job.options,
     clips: Math.min(12, Math.max(1, Number(o.clips) || job.options.clips)),
@@ -230,10 +235,14 @@ function rerenderJob(id, overrides = {}) {
     captionStyle: o.captionStyle || job.options.captionStyle || "classic",
     layout: o.layout || job.options.layout || "auto",
     music: o.music !== undefined ? o.music : job.options.music,
+    minSeconds: nextMin,
+    maxSeconds: nextMax,
   };
   job.clips = [];
   job.error = null;
-  job.reuseAnalysis = Boolean(job.analysis?.clips?.length);
+  // Si cambió la duración de los cortes, hay que volver a analizar para
+  // reseleccionar los momentos (la transcripción se reutiliza de la caché).
+  job.reuseAnalysis = Boolean(job.analysis?.clips?.length) && !durationChanged;
   job.status = "queued";
   job.stage = "En cola";
   job.progress = 2;

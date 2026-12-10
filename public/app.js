@@ -13,6 +13,10 @@ const els = {
   hooks: $("hooks"),
   captionStyle: $("captionStyle"),
   layout: $("layout"),
+  durationPreset: $("durationPreset"),
+  durationCustom: $("durationCustom"),
+  minSeconds: $("minSeconds"),
+  maxSeconds: $("maxSeconds"),
   musicSelect: $("musicSelect"),
   musicUpload: $("musicUpload"),
   submitBtn: $("submitBtn"),
@@ -40,6 +44,31 @@ const STEPS = [
   { key: "Renderizando", label: "Render 9:16" },
   { key: "Completado", label: "Listo" },
 ];
+
+const DURATION_PRESETS = {
+  short: { min: 15, max: 30 },
+  medium: { min: 25, max: 60 },
+  long: { min: 45, max: 90 },
+};
+
+function getDurationOptions() {
+  const v = els.durationPreset.value;
+  if (v === "custom") {
+    let min = Number(els.minSeconds.value) || 12;
+    let max = Number(els.maxSeconds.value) || 75;
+    if (max < min + 2) max = min + 2;
+    return { minSeconds: min, maxSeconds: max };
+  }
+  const p = DURATION_PRESETS[v] || DURATION_PRESETS.medium;
+  return { minSeconds: p.min, maxSeconds: p.max };
+}
+
+function toggleDurationCustom() {
+  els.durationCustom.classList.toggle("hidden", els.durationPreset.value !== "custom");
+}
+
+els.durationPreset.addEventListener("change", toggleDurationCustom);
+toggleDurationCustom();
 
 let config = null;
 let pollTimer = null;
@@ -114,6 +143,8 @@ async function loadConfig() {
     (config.musicFiles || []).map((f) => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`).join("");
 
   if (config.defaults?.clips) els.clips.value = config.defaults.clips;
+  if (config.defaults?.minClipSeconds) els.minSeconds.value = config.defaults.minClipSeconds;
+  if (config.defaults?.maxClipSeconds) els.maxSeconds.value = config.defaults.maxClipSeconds;
 }
 
 /* ---------------- submit ---------------- */
@@ -139,6 +170,7 @@ els.form.addEventListener("submit", async (e) => {
           layout: els.layout.value,
           context: els.context.value.trim(),
           music: els.musicSelect.value || null,
+          ...getDurationOptions(),
         },
       }),
     });
@@ -395,6 +427,7 @@ els.rerenderBtn?.addEventListener("click", async () => {
           hooks: els.hooks.checked,
           captionStyle: els.captionStyle.value,
           layout: els.layout.value,
+          ...getDurationOptions(),
         },
       }),
     });

@@ -213,6 +213,15 @@ router.post("/jobs", globalLimiter, (req, res) => {
     if (options.context && String(options.context).length > 500) {
       return res.status(400).json({ error: "El contexto no puede exceder 500 caracteres." });
     }
+    if (options.minSeconds != null && (Number(options.minSeconds) < 5 || Number(options.minSeconds) > 180)) {
+      return res.status(400).json({ error: "La duración mínima debe estar entre 5 y 180 segundos." });
+    }
+    if (options.maxSeconds != null && (Number(options.maxSeconds) < 8 || Number(options.maxSeconds) > 180)) {
+      return res.status(400).json({ error: "La duración máxima debe estar entre 8 y 180 segundos." });
+    }
+    if (options.minSeconds != null && options.maxSeconds != null && Number(options.maxSeconds) <= Number(options.minSeconds)) {
+      return res.status(400).json({ error: "La duración máxima debe ser mayor que la mínima." });
+    }
   }
 
   if (!config.asr.apiKey && config.asr.provider === "cloud") {

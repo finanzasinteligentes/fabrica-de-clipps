@@ -56,6 +56,27 @@
           </label>
         </div>
 
+        <label class="field">
+          <span>Duración de cada corte <small>(temporalidad)</small></span>
+          <select id="durationPreset">
+            <option value="short">Cortos · 15–30 s</option>
+            <option value="medium" selected>Medios · 30–60 s</option>
+            <option value="long">Largos · 60–90 s</option>
+            <option value="custom">Personalizado…</option>
+          </select>
+        </label>
+
+        <div class="row hidden" id="durationCustom">
+          <label class="field small">
+            <span>Mínimo (s)</span>
+            <input id="minSeconds" type="number" min="5" max="180" value="12" />
+          </label>
+          <label class="field small">
+            <span>Máximo (s)</span>
+            <input id="maxSeconds" type="number" min="8" max="180" value="75" />
+          </label>
+        </div>
+
         <div class="row">
           <label class="field small">
             <span>Encuadre</span>
