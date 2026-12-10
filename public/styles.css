@@ -115,7 +115,17 @@ input, textarea, select {
 }
 input:focus, textarea:focus, select:focus { border-color: rgba(124,92,255,.7); background: rgba(124,92,255,.06); }
 textarea { resize: vertical; min-height: 44px; }
-select { cursor: pointer; }
+select { cursor: pointer; color-scheme: dark; }
+/* Desplegables nativos: fondo y texto legibles (evita letras blanco sobre blanco) */
+select option, select optgroup {
+  background: #141624;
+  color: #eef0ff;
+}
+select option:checked,
+select option:hover {
+  background: rgba(124, 92, 255, 0.35);
+  color: #ffffff;
+}
 
 .row { display: flex; gap: 12px; align-items: flex-end; }
 .toggles { align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
