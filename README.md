@@ -141,3 +141,26 @@ data/                  videos, clips y trabajos (se crea solo)
 ## 7. Aviso
 
 Usa solo contenido propio o con derechos para republicarlo. Respeta los términos de cada plataforma.
+
+---
+
+## 8. Acceso publico y Blogger
+
+### Tunel publico (Cloudflare Tunnel, gratis)
+1. Deja el servidor corriendo con start.bat.
+2. Ejecuta brir-tunel.bat (descarga cloudflared la primera vez).
+3. Copia la URL que aparece: https://algo-aleatorio.trycloudflare.com.
+4. Esa URL abre la app desde cualquier lugar (Android, otra PC, etc.).
+
+> La URL del tunel rapido CAMBIA cada vez que lo reinicias. Para una URL fija
+> necesitas una cuenta de Cloudflare + un dominio (tunel con nombre).
+
+### Montarlo en Blogger con publicidad
+Blogger SOLO sirve paginas estaticas: NO puede ejecutar esta app
+(Node + FFmpeg + IA). La forma correcta es separar:
+- La APP corre en tu PC/servidor y se publica con el tunel o un VPS.
+- En Blogger creas las paginas con contenido + anuncios (AdSense) y un boton
+  que enlaza a la URL publica de la app.
+
+Para monetizar en serio se recomienda un dominio propio y un VPS (~5-10 USD/mes)
+que mantenga la app 24/7.
