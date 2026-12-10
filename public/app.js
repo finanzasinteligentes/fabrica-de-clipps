@@ -408,5 +408,121 @@ els.rerenderBtn?.addEventListener("click", async () => {
   }
 });
 
+/* ---------------- settings (APIs) ---------------- */
+
+const settingsEls = {
+  modal: $("settingsModal"),
+  open: $("openSettings"),
+  close: $("closeSettings"),
+  llmProvider: $("llmProvider"),
+  llmKey: $("llmKey"),
+  llmModel: $("llmModel"),
+  llmBaseUrl: $("llmBaseUrl"),
+  llmKeyStatus: $("llmKeyStatus"),
+  asrProvider: $("asrProvider"),
+  asrKey: $("asrKey"),
+  asrModel: $("asrModel"),
+  asrBaseUrl: $("asrBaseUrl"),
+  asrKeyStatus: $("asrKeyStatus"),
+  test: $("testSettings"),
+  save: $("saveSettings"),
+  msg: $("settingsMsg"),
+};
+
+let settingsPresets = {};
+
+async function openSettings() {
+  if (!settingsEls.modal) return;
+  settingsEls.modal.classList.remove("hidden");
+  settingsEls.msg.textContent = "";
+  try {
+    const res = await fetch("/api/settings");
+    if (!res.ok) throw new Error("No se pudo leer la configuración");
+    const s = await res.json();
+    settingsPresets = s.presets || {};
+    settingsEls.llmModel.value = s.llm.model || "";
+    settingsEls.llmBaseUrl.value = s.llm.baseUrl || "";
+    settingsEls.llmKey.value = "";
+    settingsEls.llmKeyStatus.textContent = s.llm.hasKey ? `(guardada: ${s.llm.keyMasked})` : "(sin clave)";
+    settingsEls.asrProvider.value = s.asr.provider || "auto";
+    settingsEls.asrModel.value = s.asr.model || "";
+    settingsEls.asrBaseUrl.value = s.asr.baseUrl || "";
+    settingsEls.asrKey.value = "";
+    settingsEls.asrKeyStatus.textContent = s.asr.hasKey ? `(guardada: ${s.asr.keyMasked})` : "(sin clave)";
+  } catch (err) {
+    settingsEls.msg.textContent = err.message;
+  }
+}
+
+function applyPreset() {
+  const p = settingsPresets[settingsEls.llmProvider.value];
+  if (!p) return;
+  if (p.llmBaseUrl) settingsEls.llmBaseUrl.value = p.llmBaseUrl;
+  if (p.llmModel) settingsEls.llmModel.value = p.llmModel;
+  if (p.asrBaseUrl && !settingsEls.asrBaseUrl.value) settingsEls.asrBaseUrl.value = p.asrBaseUrl;
+  if (p.asrModel && !settingsEls.asrModel.value) settingsEls.asrModel.value = p.asrModel;
+}
+
+async function saveSettings() {
+  settingsEls.save.disabled = true;
+  settingsEls.msg.textContent = "Guardando…";
+  try {
+    const body = {
+      llmBaseUrl: settingsEls.llmBaseUrl.value.trim(),
+      llmModel: settingsEls.llmModel.value.trim(),
+      llmApiKey: settingsEls.llmKey.value.trim(),
+      asrProvider: settingsEls.asrProvider.value,
+      asrBaseUrl: settingsEls.asrBaseUrl.value.trim(),
+      asrModel: settingsEls.asrModel.value.trim(),
+      asrApiKey: settingsEls.asrKey.value.trim(),
+    };
+    const res = await fetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "No se pudo guardar");
+    settingsEls.msg.textContent = "✅ Guardado y aplicado. Puedes cerrar el panel.";
+    toast("Configuración de APIs guardada");
+    await loadConfig();
+  } catch (err) {
+    settingsEls.msg.textContent = "❌ " + err.message;
+  } finally {
+    settingsEls.save.disabled = false;
+  }
+}
+
+async function testSettings() {
+  settingsEls.test.disabled = true;
+  settingsEls.msg.textContent = "Probando conexión…";
+  try {
+    const res = await fetch("/api/settings/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ which: "all" }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Error al probar");
+    const lines = [];
+    if (data.llm) lines.push(data.llm.ok ? `✅ IA (${data.llm.model || "modelo"}): OK` : `❌ IA: ${data.llm.error}`);
+    if (data.asr) lines.push(data.asr.ok ? `✅ Transcripción: OK${data.asr.note ? " (" + data.asr.note + ")" : ""}` : `❌ Transcripción: ${data.asr.error}`);
+    settingsEls.msg.textContent = lines.join("  ·  ");
+  } catch (err) {
+    settingsEls.msg.textContent = "❌ " + err.message;
+  } finally {
+    settingsEls.test.disabled = false;
+  }
+}
+
+settingsEls.open?.addEventListener("click", openSettings);
+settingsEls.close?.addEventListener("click", () => settingsEls.modal.classList.add("hidden"));
+settingsEls.modal?.addEventListener("click", (e) => {
+  if (e.target === settingsEls.modal) settingsEls.modal.classList.add("hidden");
+});
+settingsEls.llmProvider?.addEventListener("change", applyPreset);
+settingsEls.save?.addEventListener("click", saveSettings);
+settingsEls.test?.addEventListener("click", testSettings);
+
 loadConfig();
 loadHistory();

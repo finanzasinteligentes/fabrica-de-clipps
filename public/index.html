@@ -18,8 +18,11 @@
         <p>De cualquier enlace a clips verticales con SEO</p>
       </div>
     </div>
-    <div class="status-pills" id="statusPills">
-      <span class="pill loading">Comprobando IA…</span>
+    <div class="topbar-right">
+      <div class="status-pills" id="statusPills">
+        <span class="pill loading">Comprobando IA…</span>
+      </div>
+      <button class="btn ghost tiny" id="openSettings" type="button" title="Configurar claves de API">⚙️ APIs</button>
     </div>
   </header>
 
@@ -154,6 +157,68 @@
       </div>
     </section>
   </main>
+
+  <!-- ============ Panel de configuración de APIs ============ -->
+  <div class="modal hidden" id="settingsModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>⚙️ Configurar APIs</h2>
+        <button class="btn ghost tiny" id="closeSettings" type="button">✕</button>
+      </div>
+      <p class="muted modal-help">
+        Elige el proveedor y pega tu clave. Se guardan en <code>.env</code> y se aplican al instante, sin reiniciar.
+        Deja un campo de clave vacío para conservar la actual.
+      </p>
+
+      <fieldset>
+        <legend>🧠 IA para clips + SEO</legend>
+        <label class="field">
+          <span>Proveedor</span>
+          <select id="llmProvider">
+            <option value="groq">Groq (gratis, recomendado)</option>
+            <option value="deepseek">DeepSeek (barato)</option>
+            <option value="openai">OpenAI</option>
+            <option value="gemini">Gemini (gratis)</option>
+            <option value="custom">Personalizado (compatible OpenAI)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>API Key <small id="llmKeyStatus"></small></span>
+          <input id="llmKey" type="password" autocomplete="off" placeholder="Pega la clave del proveedor" />
+        </label>
+        <div class="row">
+          <label class="field small"><span>Modelo</span><input id="llmModel" type="text" /></label>
+          <label class="field small"><span>Base URL</span><input id="llmBaseUrl" type="text" /></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>🎙 Transcripción</legend>
+        <label class="field">
+          <span>Modo</span>
+          <select id="asrProvider">
+            <option value="auto">Auto (nube si hay clave, si no local)</option>
+            <option value="cloud">Solo nube (Groq/OpenAI Whisper)</option>
+            <option value="local">Solo local (offline, sin claves)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>API Key <small id="asrKeyStatus"></small></span>
+          <input id="asrKey" type="password" autocomplete="off" placeholder="Pega la clave (o usa la misma de Groq)" />
+        </label>
+        <div class="row">
+          <label class="field small"><span>Modelo</span><input id="asrModel" type="text" /></label>
+          <label class="field small"><span>Base URL</span><input id="asrBaseUrl" type="text" /></label>
+        </div>
+      </fieldset>
+
+      <div class="modal-actions">
+        <button class="btn ghost" id="testSettings" type="button">Probar conexión</button>
+        <button class="btn primary" id="saveSettings" type="button">Guardar y aplicar</button>
+      </div>
+      <p class="muted" id="settingsMsg"></p>
+    </div>
+  </div>
 
   <script src="/app.js"></script>
 </body>

@@ -261,3 +261,52 @@ select { cursor: pointer; }
   opacity: 0; transition: all .25s; pointer-events: none; box-shadow: 0 12px 40px rgba(0,0,0,.5);
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* ==================== Panel de configuración de APIs ==================== */
+.topbar-right { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 40px 16px;
+  background: rgba(4, 5, 12, 0.72);
+  backdrop-filter: blur(6px);
+  overflow-y: auto;
+}
+.modal.hidden { display: none; }
+
+.modal-card {
+  width: 100%;
+  max-width: 620px;
+  background: var(--panel-solid);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 24px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6);
+  animation: modalIn .22s ease;
+}
+@keyframes modalIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+
+.modal-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 6px; }
+.modal-head h2 { margin: 0; font-size: 19px; }
+.modal-help { font-size: 12.5px; line-height: 1.5; margin: 0 0 16px; }
+.modal-help code { background: rgba(255,255,255,.07); padding: 1px 5px; border-radius: 5px; font-size: 12px; }
+
+.modal-card fieldset {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 16px 16px;
+  margin: 0 0 16px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.modal-card legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--text); }
+.modal-card .field { margin-bottom: 12px; }
+.modal-card .field:last-child { margin-bottom: 0; }
+
+.modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 6px; flex-wrap: wrap; }
+
+#settingsMsg { min-height: 18px; margin: 12px 0 0; font-size: 12.5px; line-height: 1.5; }

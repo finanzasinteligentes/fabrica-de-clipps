@@ -8,6 +8,7 @@ const archiver = require("archiver");
 const RateLimit = require("express-rate-limit");
 const config = require("../config");
 const jobsService = require("../services/jobs");
+const settingsService = require("../services/settings");
 const { isUrl } = require("../services/downloader");
 
 // Rate limiting por IP global
@@ -127,6 +128,44 @@ function securityLogger(req, res, next) {
 router.use(securityLogger);
 
 // ... routes de abajo siguen igual ...
+
+// Protección de los endpoints de configuración: si hay REMOTE_API_TOKEN
+// configurado, exige el token. Así nadie puede cambiar tus claves desde fuera.
+function requireTokenIfSet(req, res, next) {
+  const expectedToken = process.env.REMOTE_API_TOKEN;
+  if (!expectedToken) return next(); // sin token configurado = uso local/personal
+  const remoteToken = req.headers["x-remote-token"];
+  if (remoteToken !== expectedToken) {
+    return res.status(401).json({ error: "Token de acceso remoto requerido o inválido." });
+  }
+  next();
+}
+
+// Lee la configuración actual de APIs (claves enmascaradas)
+router.get("/settings", requireTokenIfSet, (req, res) => {
+  res.json(settingsService.getSettings());
+});
+
+// Guarda claves y proveedores en .env y aplica en caliente
+router.post("/settings", requireTokenIfSet, (req, res) => {
+  try {
+    const result = settingsService.saveSettings(req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: "No se pudo guardar la configuración: " + err.message });
+  }
+});
+
+// Prueba la conexión con las APIs configuradas
+router.post("/settings/test", requireTokenIfSet, async (req, res) => {
+  try {
+    const which = req.body?.which || "all";
+    const results = await settingsService.testConnection(which);
+    res.json(results);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
 router.get("/config", (req, res) => {
   let musicFiles = [];
