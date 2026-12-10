@@ -350,6 +350,50 @@ async function buildCropPlan({ sourceFile, start, end, width, height, ratio, mod
   };
 }
 
+/** Detecta una webcam pequena en una esquina (trading, screencasts, videollamadas).
+ *  Devuelve la caja del rostro en coordenadas del video completo, o null. */
+async function probeWebcam(sourceFile, start, end, width, height, fa) {
+  try {
+    const duration = Math.max(1, end - start);
+    const sampleWidth = width >= 1280 ? 480 : 320;
+    const sampleHeight = Math.max(2, 2 * Math.round((sampleWidth * height) / (width * 2)));
+    const raw = await extractFrames(sourceFile, start, start + Math.min(3, duration), 1, sampleWidth);
+    const frameSize = sampleWidth * sampleHeight * 3;
+    const frameCount = Math.floor(raw.length / frameSize);
+    if (!frameCount) return null;
+    const options = new fa.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.3 });
+    const tf = require("@tensorflow/tfjs");
+    const boxesFound = [];
+    for (let i = 0; i < frameCount; i++) {
+      const slice = raw.subarray(i * frameSize, (i + 1) * frameSize);
+      const floats = new Float32Array(frameSize);
+      for (let k = 0; k < frameSize; k++) floats[k] = slice[k];
+      const tensor = tf.tensor3d(floats, [sampleHeight, sampleWidth, 3]);
+      let det = null;
+      try { det = await fa.detectSingleFace(tensor, options); } catch {}
+      tensor.dispose();
+      if (det && det.box) boxesFound.push(det.box);
+    }
+    if (!boxesFound.length) return null;
+    const n = boxesFound.length;
+    const avg = boxesFound.reduce((a, b) => ({ x: a.x + b.x, y: a.y + b.y, w: a.w + b.w, h: a.h + b.h }), { x: 0, y: 0, w: 0, h: 0 });
+    const scaleX = width / sampleWidth;
+    const scaleY = height / sampleHeight;
+    const box = {
+      x: Math.round((avg.x / n) * scaleX),
+      y: Math.round((avg.y / n) * scaleY),
+      w: Math.round((avg.w / n) * scaleX),
+      h: Math.round((avg.h / n) * scaleY),
+    };
+    // Solo cuenta como webcam si el rostro es pequeno (inset), no un primer plano.
+    const coverage = (box.w * box.h) / (width * height);
+    if (coverage > 0.35) return null;
+    return box;
+  } catch {
+    return null;
+  }
+}
+
 /** Comprueba rapidamente si hay rostro en el segmento para decidir modo auto. */
 async function faceDetectorAvailable(fa, sourceFile, start, end, sampleWidth, sampleHeight) {
   try {
