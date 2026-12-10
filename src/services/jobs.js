@@ -6,7 +6,7 @@ const crypto = require("crypto");
 const config = require("../config");
 const { downloadVideo } = require("./downloader");
 const { transcribe } = require("./transcriber");
-const { analyze, consolidateTags } = require("./analyzer");
+const { analyze, consolidateTags, timestampLink } = require("./analyzer");
 const { renderClip, writeSeoPack } = require("./renderer");
 
 const jobs = new Map();
@@ -294,6 +294,8 @@ function publicJob(job) {
         tagPack: clip.tagPack,
         retention: clip.retention,
         monetization: clip.monetization,
+        link: clip.link || timestampLink(job.meta?.webpageUrl || job.url, clip.start),
+        theme: analysis.theme || "",
         video: video
           ? { url: video.file, thumb: video.thumb, thumbs: video.thumbs || [], width: video.width, height: video.height, duration: video.duration, tracked: video.tracked, layout: video.layout, humanized: video.humanized, cutSeconds: video.cutSeconds }
           : null,

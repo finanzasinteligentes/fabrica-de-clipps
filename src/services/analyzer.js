@@ -3,6 +3,121 @@
 const config = require("../config");
 
 /** Detecta la tematica del video a partir de titulo, descripcion y contexto del usuario. */
+/** SEO por temática: hashtags y etiquetas de respaldo para que cada clip
+ *  siempre salga con material listo aunque la IA no devuelva todo. */
+const THEME_SEO = {
+  trading: {
+    hashtags: ["#trading", "#forex", "#analisisTecnico", "#bolsa", "#inversiones"],
+    tags: {
+      identity: ["trading", "analisis tecnico", "bolsa", "inversiones"],
+      conflict: ["entrada", "soporte y resistencia", "gestion de riesgo"],
+      format: ["shorts", "educativo", "clip"],
+    },
+  },
+  deportes: {
+    hashtags: ["#futbol", "#gol", "#deportes", "#futbolenespanol", "#shorts"],
+    tags: {
+      identity: ["futbol", "deportes", "partido"],
+      conflict: ["gol", "jugada", "atajada"],
+      format: ["shorts", "highlight", "clip"],
+    },
+  },
+  frutinovelas: {
+    hashtags: ["#novelas", "#drama", "#chisme", "#historias", "#shorts"],
+    tags: {
+      identity: ["novela", "drama", "historia"],
+      conflict: ["traicion", "revelacion", "conflicto"],
+      format: ["shorts", "viral", "clip"],
+    },
+  },
+  videogames: {
+    hashtags: ["#gaming", "#gameplay", "#videojuegos", "#shorts", "#gamer"],
+    tags: {
+      identity: ["gaming", "videojuegos", "gameplay"],
+      conflict: ["jugada epica", "boss", "victoria"],
+      format: ["shorts", "gaming", "clip"],
+    },
+  },
+  podcast: {
+    hashtags: ["#podcast", "#entrevista", "#consejos", "#reflexion", "#shorts"],
+    tags: {
+      identity: ["podcast", "entrevista", "conversacion"],
+      conflict: ["consejo", "reflexion", "revelacion"],
+      format: ["shorts", "podcast", "clip"],
+    },
+  },
+  horror: {
+    hashtags: ["#terror", "#paranormal", "#historiasdeterror", "#miedo", "#shorts"],
+    tags: {
+      identity: ["terror", "paranormal", "misterio"],
+      conflict: ["susto", "aparicion", "miedo"],
+      format: ["shorts", "terror", "clip"],
+    },
+  },
+  general: {
+    hashtags: ["#shorts", "#viral", "#parati", "#clips", "#trending"],
+    tags: {
+      identity: ["clips", "shorts", "momentos"],
+      conflict: ["momentos virales", "reaccion", "historia"],
+      format: ["shorts", "viral", "clip"],
+    },
+  },
+};
+
+function themeSeo(theme) {
+  return THEME_SEO[theme] || THEME_SEO.general;
+}
+
+/** Link al minuto exacto del clip en el video original. */
+function timestampLink(url, seconds) {
+  if (!url) return "";
+  const t = Math.max(0, Math.floor(Number(seconds) || 0));
+  try {
+    const u = new URL(url);
+    u.searchParams.set("t", `${t}s`);
+    return u.toString();
+  } catch {
+    return `${url}${url.includes("?") ? "&" : "?"}t=${t}s`;
+  }
+}
+
+/** Completa titulo/descripcion/hashtags/etiquetas con el SEO del tema. */
+function applyThemeSeo(clip, theme, meta) {
+  const seo = themeSeo(theme);
+  const hook = clip.hook || clip.title || "";
+
+  let hashtags = Array.isArray(clip.hashtags) ? clip.hashtags.filter(Boolean) : [];
+  for (const h of seo.hashtags) {
+    if (hashtags.length >= 6) break;
+    if (!hashtags.some((x) => x.toLowerCase() === h.toLowerCase())) hashtags.push(h);
+  }
+
+  const tags = clip.tags || {};
+  for (const key of ["identity", "conflict", "format"]) {
+    const arr = Array.isArray(tags[key]) ? tags[key] : [];
+    tags[key] = arr.length ? arr : [...(seo.tags[key] || [])];
+  }
+  tags.protagonists = Array.isArray(tags.protagonists) ? tags.protagonists : [];
+  if (!tags.identity.length) tags.identity = [...seo.tags.identity];
+  clip.tags = tags;
+
+  const desc = String(clip.description || "").trim();
+  if (!desc) {
+    clip.description =
+      `${hook}.\n\n` +
+      `Clip de ${meta?.uploader ? `${meta.uploader} ` : ""}"${meta?.title || "video original"}". ` +
+      `Mira el momento completo y deja tu opinion en los comentarios.\n\n` +
+      hashtags.join(" ");
+  } else if (!/#\w/.test(desc)) {
+    clip.description = `${desc}\n\n${hashtags.join(" ")}`;
+  }
+
+  clip.hashtags = hashtags.slice(0, 8);
+  clip.link = timestampLink(meta?.webpageUrl || meta?.url, clip.start);
+  clip.theme = theme;
+  return clip;
+}
+
 function detectTheme(meta, context = "") {
   const text = `${meta.title || ""} ${meta.uploader || ""} ${meta.description || ""} ${context}`.toLowerCase();
 
@@ -498,6 +613,7 @@ async function analyze({ segments, words, meta, options, duration, log = () => {
   const finalize = (payload) => {
     let clips = refineBoundaries(payload.clips, words, segments, duration);
     clips = dedupeClips(clips);
+    clips = clips.map((c) => applyThemeSeo(c, theme, meta));
     return { ...payload, clips };
   };
 
@@ -562,4 +678,4 @@ function dedupeClips(clips) {
   return out;
 }
 
-module.exports = { analyze, consolidateTags };
+module.exports = { analyze, consolidateTags, timestampLink, themeSeo };

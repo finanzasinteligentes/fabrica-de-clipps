@@ -300,7 +300,7 @@ function renderResults(job) {
     });
   });
 
-  els.clipsGrid.querySelectorAll(".copy").forEach((btn) => {
+  els.clipsGrid.querySelectorAll("[data-copy]").forEach((btn) => {
     btn.addEventListener("click", () => copyText(btn.dataset.copy || ""));
   });
 }
@@ -330,7 +330,17 @@ function clipCard(clip) {
 
   const retention = clip.retention;
   const mono = clip.monetization;
-  const badgesHtml = (retention != null || mono)
+
+  // Paquete listo para publicar (titulo + descripcion + hashtags + etiquetas + link)
+  const publishText =
+    `TITULO: ${titles[0] || ""}\n` +
+    `DESCRIPCION:\n${clip.description || ""}\n` +
+    `HASHTAGS: ${(clip.hashtags || []).join(" ")}\n` +
+    `ETIQUETAS: ${tagPack.joined || ""}\n` +
+    `LINK: ${clip.link || ""}`;
+  const linkHtml = clip.link
+    ? `<div class="clip-link"><a href="${escapeHtml(clip.link)}" target="_blank" rel="noopener">🔗 Ver el minuto exacto en el original</a><button class="copy" data-copy="${escapeHtml(clip.link)}">Copiar</button></div>`
+    : "";  const badgesHtml = (retention != null || mono)
     ? `<div class="badges">
         ${retention != null ? `<span class="badge ${retention >= 75 ? "good" : retention >= 50 ? "mid" : "low"}">⚡ Retención ${retention}/100</span>` : ""}
         ${mono ? `<span class="badge ${mono.safe ? "good" : "warn"}" title="${escapeHtml((mono.tips || []).join(" · "))}">${mono.safe ? "✅ Apto para anuncios" : "⚠ Revisar audio"}</span>` : ""}
@@ -361,6 +371,8 @@ function clipCard(clip) {
         ${video?.width ? `<span>· ${video.width}×${video.height}</span>` : ""}
       </div>
       <div class="clip-hook">“${escapeHtml(clip.hook || clip.title)}”</div>
+      ${clip.theme ? `<div class="clip-theme">Tema: <b>${escapeHtml(clip.theme)}</b></div>` : ""}
+      ${linkHtml}
       ${badgesHtml}
       ${thumbsHtml}
       <div class="tabs">
@@ -378,6 +390,7 @@ function clipCard(clip) {
       <div class="tab-pane tab-body hidden" data-pane="hash">${hashtagsHtml}</div>
       <div class="clip-actions">
         ${video ? `<a class="btn primary" href="${video.url}" download="clip-${clip.index}.mp4">⬇ Descargar</a>` : ""}
+        <button class="btn ghost" data-copy="${escapeHtml(publishText)}">📋 Copiar pack</button>
       </div>
     </div>
   </article>`;
