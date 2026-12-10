@@ -43,47 +43,61 @@ async function renderClip({
 
   const theme = options.theme || "general";
   const isTrading = theme === "trading";
-  const isScreencast = theme === "trading" || theme === "tutorial" || theme === "videogames";
 
-  log(`Clip ${index}: calculando encuadre (tema: ${theme})...`);
-  const crop = await buildCropPlan({
-    sourceFile,
-    start: clip.start,
-    end: clip.end,
-    width: media.width,
-    height: media.height,
-    ratio,
-    mode: isTrading || isScreencast ? "auto" : "auto",
-    maxZoom: theme === "trading" ? 0.6 : 0.45,
-    margin: theme === "trading" ? 60 : 40,
-    log,
-  });
-
-  const sourceAR = media.width / media.height;
-  const targetAR = outW / outH;
-  const fb = crop.faceBox;
-  const faceInCorner = Boolean(
-    fb && (fb.cx < 0.3 || fb.cx > 0.7 || fb.cy < 0.3 || fb.cy > 0.7)
-  );
-  const cursorMode = crop.mode === "cursor";
-
-  // Layout automatico segun tematica:
-  //  - trading/screencast con cursor -> seguir el cursor (punto de accion)
-  //  - rostro pequeno en esquina -> split (camara + contenido)
-  //  - rostro grande/centrado -> face (seguimiento facial)
-  //  - sin rostro y formato muy distinto -> blur (fondo desenfocado)
-  //  - sin rostro pero formato parecido -> crop (centrado)
+  // En TRADING el encuadre por defecto muestra el GRAFICO COMPLETO: se escala el
+  // cuadro entero para que quepa en vertical, sin recortar velas, ejes ni menús.
+  // (Si el usuario elige otro encuadre manualmente, se respeta).
   let layout = options.layout || "auto";
-  if (layout === "auto") {
-    if (cursorMode) layout = "cursor";
-    else if (fb && (crop.faceStability || 0) >= 0.5 && fb.coverage < 0.13 && faceInCorner) layout = "split";
-    else if (crop.tracked) layout = "face";
-    else if (Math.abs(sourceAR - targetAR) > 0.45) layout = "blur";
-    else layout = "crop";
+  let crop;
+  let fb = null;
+  let faceInCorner = false;
+  let cursorMode = false;
+
+  if (isTrading && (layout === "auto" || layout === "split")) {
+    layout = "fit";
+    crop = { cropW: media.width, cropH: media.height, plan: [{ t: 0, x: 0, y: 0 }], tracked: false };
+    log(`Clip ${index}: tema trading - grafico completo (sin recortar).`);
+  } else {
+    log(`Clip ${index}: calculando encuadre (tema: ${theme})...`);
+    crop = await buildCropPlan({
+      sourceFile,
+      start: clip.start,
+      end: clip.end,
+      width: media.width,
+      height: media.height,
+      ratio,
+      mode: "auto",
+      maxZoom: 0.45,
+      margin: 40,
+      log,
+    });
+
+    const sourceAR = media.width / media.height;
+    const targetAR = outW / outH;
+    fb = crop.faceBox || null;
+    faceInCorner = Boolean(
+      fb && (fb.cx < 0.3 || fb.cx > 0.7 || fb.cy < 0.3 || fb.cy > 0.7)
+    );
+    cursorMode = crop.mode === "cursor";
+
+    // Layout automatico segun tematica:
+    //  - rostro pequeno en esquina -> split (camara + contenido)
+    //  - rostro grande/centrado -> face (seguimiento facial)
+    //  - cursor detectado -> seguir el cursor (punto de accion)
+    //  - sin rostro y formato muy distinto -> blur (fondo desenfocado, cuadro completo)
+    //  - sin rostro pero formato parecido -> crop (centrado)
+    if (layout === "auto") {
+      if (cursorMode) layout = "cursor";
+      else if (fb && (crop.faceStability || 0) >= 0.5 && fb.coverage < 0.13 && faceInCorner) layout = "split";
+      else if (crop.tracked) layout = "face";
+      else if (Math.abs(sourceAR - targetAR) > 0.45) layout = "blur";
+      else layout = "crop";
+    }
+    if (layout === "face" && !crop.tracked) layout = "blur";
+    // El split necesita un rostro razonablemente estable; si no, cuadro completo.
+    if (layout === "split" && (!fb || (crop.faceStability || 0) < 0.3)) layout = "blur";
+    if (layout === "cursor" && !cursorMode) layout = "blur";
   }
-  if (layout === "face" && !crop.tracked) layout = "blur";
-  if (layout === "split" && !fb) layout = "blur";
-  if (layout === "cursor" && !cursorMode) layout = "blur";
 
   const subs = buildAss({
     words,
@@ -95,7 +109,7 @@ async function renderClip({
   });
   const subFilter = subs.events > 0 ? `,subtitles=${assName}` : "";
 
-  log(`Clip ${index}: renderizando (${layout === "split" ? "camara + contenido" : layout === "cursor" ? "seguimiento del cursor" : layout === "blur" ? "fondo desenfocado" : layout === "face" ? "recorte facial" : "recorte centrado"})...`);
+  log(`Clip ${index}: renderizando (${layout === "split" ? "camara + contenido" : layout === "cursor" ? "seguimiento del cursor" : (layout === "blur" || layout === "fit") ? "cuadro completo" : layout === "face" ? "recorte facial" : "recorte centrado"})...`);
 
   const args = [
     "-y",
@@ -137,8 +151,9 @@ async function renderClip({
     const yExpr = escapeFilterExpr(planToExpression(crop.plan, "y", (media.height - crop.cropH) / 2));
     const vf = `crop=${crop.cropW}:${crop.cropH}:${xExpr}:${yExpr},scale=${outW}:${outH}:flags=lanczos,setsar=1${subFilter}`;
     filterParts.push(`[0:v]${vf}[v]`);
-  } else if (layout === "blur") {
-    // Fondo desenfocado + video completo centrado (ideal para screencasts, graficos, tutoriales)
+  } else if (layout === "blur" || layout === "fit") {
+    // Fondo desenfocado + cuadro COMPLETO centrado (nada se recorta).
+    // Ideal para trading, graficos, tutoriales y screencasts.
     const blur = Math.max(8, Math.round(Math.min(outW, outH) / 40));
     filterParts.push(
       `[0:v]split=2[bg][fg]`,
