@@ -333,6 +333,7 @@ function parseJsonLoose(text) {
 const HOOK_WORDS = /\b(increible|nunca|jamas|secreto|error|verdad|mentira|peligro|mejor|peor|gratis|dinero|traicion|increible|brutal|epico|locura|problema|porque|resulta|al final|de repente|ojo|atencion|nadie|todos|exclusivo)\b/gi;
 
 function heuristicClips(segments, options, duration) {
+  const fixed = Math.max(0, Number(options.fixedSeconds) || 0);
   const maxS = Math.min(options.maxSeconds || config.defaults.maxClipSeconds, duration);
   const minS = options.minSeconds || config.defaults.minClipSeconds;
   const windows = [];
@@ -340,11 +341,13 @@ function heuristicClips(segments, options, duration) {
   for (let i = 0; i < segments.length; i++) {
     if (segments[i].end - segments[i].start > maxS) continue;
     const start = segments[i].start;
-    const target = Math.min(maxS, Math.max(minS + 4, 32));
+    const target = fixed > 0 ? Math.min(fixed, duration - start) : Math.min(maxS, Math.max(minS + 4, 32));
+    if (target < Math.min(8, fixed || 8)) continue;
     let j = i;
     while (j + 1 < segments.length && segments[j].end - start < target) j++;
-    const end = Math.min(segments[j].end + 0.25, duration, start + maxS);
-    if (end - start < minS) continue;
+    const end = Math.min(segments[j].end + 0.25, duration, start + target);
+    if (end - start < minS && fixed <= 0) continue;
+    if (fixed > 0 && end - start < fixed * 0.6) continue;
 
     const text = segments.slice(i, j + 1).map((s) => s.text).join(" ");
     const words = text.split(/\s+/).filter(Boolean).length;
@@ -401,7 +404,7 @@ function heuristicClips(segments, options, duration) {
  * a mitad de palabra ni deje silencios muertos. Esta es la diferencia de calidad:
  * el clip empieza justo cuando arranca la frase y termina al cerrarla.
  */
-function refineBoundaries(clips, words, segments, duration) {
+function refineBoundaries(clips, words, segments, duration, fixedSeconds = 0) {
   if (!Array.isArray(words) || !words.length) return clips;
 
   const w = words
@@ -450,7 +453,17 @@ function refineBoundaries(clips, words, segments, duration) {
 
   return clips.map((clip) => {
     let start = snapStart(clip.start);
-    let end = snapEnd(clip.end);
+    let end;
+    if (fixedSeconds > 0) {
+      // Duracion uniforme: terminar lo mas cerca posible del objetivo, cerrando
+      // en palabra completa (tolerancia +-0.9 s, no corta a mitad de frase).
+      const target = Math.min(duration, start + fixedSeconds);
+      end = snapEnd(target);
+      if (Math.abs(end - target) > 0.9) end = target;
+      if (end - start < Math.min(6, fixedSeconds * 0.6)) return clip;
+    } else {
+      end = snapEnd(clip.end);
+    }
 
     // No encoger demasiado ni pasarse del maximo
     if (clip.end - start < minS) start = Math.max(0, clip.start);
@@ -516,6 +529,7 @@ function computeRetention({ hook, title, score, duration }) {
 }
 
 function normalizeClips(raw, { duration, options, segments = [] }) {
+  const fixed = Math.max(0, Number(options.fixedSeconds) || 0);
   const maxS = Math.min(options.maxSeconds || config.defaults.maxClipSeconds, duration);
   const minS = options.minSeconds || config.defaults.minClipSeconds;
   const clips = [];
@@ -526,9 +540,15 @@ function normalizeClips(raw, { duration, options, segments = [] }) {
     if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
     start = Math.max(0, start);
     end = Math.min(duration, end);
-    if (end - start < 8) continue;
-    if (end - start > maxS) end = start + maxS;
-    if (end - start < minS) continue;
+    if (fixed > 0) {
+      // Misma duracion para todos los clips: se fuerza la ventana al objetivo.
+      end = Math.min(duration, start + fixed);
+      if (end - start < Math.min(8, fixed * 0.6)) continue;
+    } else {
+      if (end - start < 8) continue;
+      if (end - start > maxS) end = start + maxS;
+      if (end - start < minS) continue;
+    }
 
     const tags = c.tags || {};
     const hook = String(c.hook || "").slice(0, 240);
@@ -611,7 +631,7 @@ async function analyze({ segments, words, meta, options, duration, log = () => {
   const theme = detectTheme(meta, options.context);
 
   const finalize = (payload) => {
-    let clips = refineBoundaries(payload.clips, words, segments, duration);
+    let clips = refineBoundaries(payload.clips, words, segments, duration, opts.fixedSeconds);
     clips = dedupeClips(clips);
     clips = clips.map((c) => applyThemeSeo(c, theme, meta));
     return { ...payload, clips };

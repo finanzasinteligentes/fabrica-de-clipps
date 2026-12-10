@@ -63,6 +63,7 @@ function createJob({ url, options = {} }) {
       humanize: options.humanize !== false,
       minSeconds: Number(options.minSeconds) || config.defaults.minClipSeconds,
       maxSeconds: Number(options.maxSeconds) || config.defaults.maxClipSeconds,
+      fixedSeconds: Math.max(0, Number(options.fixedSeconds) || 0),
     },
     status: "queued",
     stage: "En cola",
@@ -223,9 +224,12 @@ function rerenderJob(id, overrides = {}) {
   const o = overrides || {};
   const prevMin = Number(job.options.minSeconds) || config.defaults.minClipSeconds;
   const prevMax = Number(job.options.maxSeconds) || config.defaults.maxClipSeconds;
+  const prevFixed = Number(job.options.fixedSeconds) || 0;
   const nextMin = Number(o.minSeconds) || prevMin;
   const nextMax = Number(o.maxSeconds) || prevMax;
-  const durationChanged = nextMin !== prevMin || nextMax !== prevMax;
+  const nextFixed =
+    o.fixedSeconds !== undefined ? Math.max(0, Number(o.fixedSeconds) || 0) : prevFixed;
+  const durationChanged = nextMin !== prevMin || nextMax !== prevMax || nextFixed !== prevFixed;
   job.options = {
     ...job.options,
     clips: Math.min(12, Math.max(1, Number(o.clips) || job.options.clips)),
@@ -239,6 +243,10 @@ function rerenderJob(id, overrides = {}) {
     humanize: o.humanize !== undefined ? o.humanize !== false : job.options.humanize,
     minSeconds: nextMin,
     maxSeconds: nextMax,
+    fixedSeconds:
+      o.fixedSeconds !== undefined
+        ? Math.max(0, Number(o.fixedSeconds) || 0)
+        : Number(job.options.fixedSeconds) || 0,
   };
   job.clips = [];
   job.error = null;

@@ -250,18 +250,43 @@ async function renderClip({
 
   // --- Humanizar: quitar silencios/muletillas (jump-cuts) y reproyectar subtitulos ---
   const humanize = options.humanize !== false;
-  const fullDur = Math.max(0.1, clip.end - clip.start);
-  const keepPlan =
-    humanize && Array.isArray(words) && words.length
-      ? buildKeepPlan(words, clip.start, clip.end)
-      : { intervals: [{ from: 0, to: fullDur }], removed: 0, keepDuration: fullDur };
+  const fixedSeconds = Math.max(0, Number(options.fixedSeconds) || 0);
+  let renderEnd = clip.end;
+  let keepPlan;
+  if (humanize && Array.isArray(words) && words.length) {
+    keepPlan = buildKeepPlan(words, clip.start, renderEnd);
+    // Duracion uniforme: si al quitar silencios el clip queda corto, se alarga
+    // la ventana hasta recuperar la duracion elegida (y se recorta si se pasa).
+    if (fixedSeconds > 0 && keepPlan.removed >= 0.6) {
+      const maxEnd = Math.min(media.duration || renderEnd, clip.start + fixedSeconds * 2 + 5);
+      let guard = 0;
+      while (keepPlan.keepDuration < fixedSeconds - 0.4 && renderEnd < maxEnd && guard++ < 90) {
+        renderEnd = Math.min(maxEnd, renderEnd + 1);
+        keepPlan = buildKeepPlan(words, clip.start, renderEnd);
+      }
+      if (keepPlan.keepDuration > fixedSeconds + 0.4) {
+        const intervals = keepPlan.intervals.map((x) => ({ ...x }));
+        let excess = keepPlan.keepDuration - fixedSeconds;
+        for (let i = intervals.length - 1; i >= 0 && excess > 0.01; i--) {
+          const len = intervals[i].to - intervals[i].from;
+          const cut = Math.min(Math.max(0, len - 0.15), excess);
+          intervals[i].to -= cut;
+          excess -= cut;
+        }
+        keepPlan = { intervals, removed: Math.max(0, renderEnd - clip.start - fixedSeconds), keepDuration: fixedSeconds };
+      }
+    }
+  } else {
+    keepPlan = { intervals: [{ from: 0, to: clip.end - clip.start }], removed: 0, keepDuration: clip.end - clip.start };
+  }
+  const fullDur = Math.max(0.1, renderEnd - clip.start);
   const cutApplied = humanize && keepPlan.removed >= 0.6;
   const mapped = cutApplied ? remapWords(words, keepPlan.intervals, clip.start) : null;
   const outDur = cutApplied ? mapped.duration : fullDur;
 
   const subWords = cutApplied ? mapped.words : words || [];
   const subClipStart = cutApplied ? 0 : clip.start;
-  const subClipEnd = cutApplied ? outDur : clip.end;
+  const subClipEnd = cutApplied ? outDur : renderEnd;
 
   const subs = buildAss({
     words: subWords,
@@ -309,7 +334,7 @@ async function renderClip({
   const args = [
     "-y",
     "-ss", String(clip.start),
-    "-to", String(clip.end),
+    "-to", String(renderEnd),
     "-i", sourceFile,
   ];
 

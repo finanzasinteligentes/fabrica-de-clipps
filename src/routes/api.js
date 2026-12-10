@@ -219,7 +219,11 @@ router.post("/jobs", globalLimiter, (req, res) => {
     if (options.maxSeconds != null && (Number(options.maxSeconds) < 8 || Number(options.maxSeconds) > 180)) {
       return res.status(400).json({ error: "La duración máxima debe estar entre 8 y 180 segundos." });
     }
-    if (options.minSeconds != null && options.maxSeconds != null && Number(options.maxSeconds) <= Number(options.minSeconds)) {
+    const fixed = Number(options.fixedSeconds) || 0;
+    if (fixed > 0 && (fixed < 5 || fixed > 180)) {
+      return res.status(400).json({ error: "La duración fija debe estar entre 5 y 180 segundos." });
+    }
+    if (!fixed && options.minSeconds != null && options.maxSeconds != null && Number(options.maxSeconds) <= Number(options.minSeconds)) {
       return res.status(400).json({ error: "La duración máxima debe ser mayor que la mínima." });
     }
   }

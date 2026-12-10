@@ -62,9 +62,17 @@
             <option value="short">Cortos · 15–30 s</option>
             <option value="medium" selected>Medios · 30–60 s</option>
             <option value="long">Largos · 60–90 s</option>
+            <option value="fixed">Fija · misma duración para todos…</option>
             <option value="custom">Personalizado…</option>
           </select>
         </label>
+
+        <div class="row hidden" id="durationFixed">
+          <label class="field small">
+            <span>Duración exacta (s)</span>
+            <input id="fixedSeconds" type="number" min="5" max="180" value="30" />
+          </label>
+        </div>
 
         <div class="row hidden" id="durationCustom">
           <label class="field small">

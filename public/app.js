@@ -16,6 +16,8 @@ const els = {
   layout: $("layout"),
   durationPreset: $("durationPreset"),
   durationCustom: $("durationCustom"),
+  durationFixed: $("durationFixed"),
+  fixedSeconds: $("fixedSeconds"),
   minSeconds: $("minSeconds"),
   maxSeconds: $("maxSeconds"),
   musicSelect: $("musicSelect"),
@@ -54,18 +56,24 @@ const DURATION_PRESETS = {
 
 function getDurationOptions() {
   const v = els.durationPreset.value;
+  if (v === "fixed") {
+    const f = Math.min(180, Math.max(5, Number(els.fixedSeconds.value) || 30));
+    return { minSeconds: f, maxSeconds: f, fixedSeconds: f };
+  }
   if (v === "custom") {
     let min = Number(els.minSeconds.value) || 12;
     let max = Number(els.maxSeconds.value) || 75;
     if (max < min + 2) max = min + 2;
-    return { minSeconds: min, maxSeconds: max };
+    return { minSeconds: min, maxSeconds: max, fixedSeconds: 0 };
   }
   const p = DURATION_PRESETS[v] || DURATION_PRESETS.medium;
-  return { minSeconds: p.min, maxSeconds: p.max };
+  return { minSeconds: p.min, maxSeconds: p.max, fixedSeconds: 0 };
 }
 
 function toggleDurationCustom() {
-  els.durationCustom.classList.toggle("hidden", els.durationPreset.value !== "custom");
+  const v = els.durationPreset.value;
+  els.durationCustom.classList.toggle("hidden", v !== "custom");
+  if (els.durationFixed) els.durationFixed.classList.toggle("hidden", v !== "fixed");
 }
 
 els.durationPreset.addEventListener("change", toggleDurationCustom);
