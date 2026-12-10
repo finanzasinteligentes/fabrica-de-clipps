@@ -261,6 +261,19 @@ select option:hover {
 .chip { font-size: 11.5px; padding: 4px 9px; border-radius: 999px; background: rgba(124,92,255,.13); border: 1px solid rgba(124,92,255,.25); color: #c9c2ff; }
 .chip.hash { background: rgba(34,211,238,.1); border-color: rgba(34,211,238,.25); color: #a5f3fc; }
 
+.badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
+.badge { font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 8px; border: 1px solid transparent; white-space: nowrap; cursor: help; }
+.badge.good { background: rgba(34,197,94,.14); border-color: rgba(34,197,94,.4); color: #86efac; }
+.badge.mid { background: rgba(250,204,21,.13); border-color: rgba(250,204,21,.4); color: #fde68a; }
+.badge.low { background: rgba(239,68,68,.13); border-color: rgba(239,68,68,.4); color: #fca5a5; }
+.badge.warn { background: rgba(250,204,21,.13); border-color: rgba(250,204,21,.4); color: #fde68a; }
+
+.thumb-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-top: 10px; }
+.thumbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
+.thumbs a { display: block; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); aspect-ratio: 9 / 16; background: #000; }
+.thumbs img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .15s ease; }
+.thumbs a:hover img { transform: scale(1.04); }
+
 .clip-actions { display: flex; gap: 8px; margin-top: auto; }
 .clip-actions .btn { flex: 1; }
 

@@ -11,6 +11,7 @@ const els = {
   subtitles: $("subtitles"),
   emojis: $("emojis"),
   hooks: $("hooks"),
+  humanize: $("humanize"),
   captionStyle: $("captionStyle"),
   layout: $("layout"),
   durationPreset: $("durationPreset"),
@@ -327,6 +328,23 @@ function clipCard(clip) {
     (clip.hashtags || []).map((h) => `<span class="chip hash">${escapeHtml(h)}</span>`).join("")
   }</div><button class="btn ghost tiny" style="width:100%;margin-top:6px" data-copy="${escapeHtml((clip.hashtags || []).join(" "))}">Copiar hashtags</button>`;
 
+  const retention = clip.retention;
+  const mono = clip.monetization;
+  const badgesHtml = (retention != null || mono)
+    ? `<div class="badges">
+        ${retention != null ? `<span class="badge ${retention >= 75 ? "good" : retention >= 50 ? "mid" : "low"}">⚡ Retención ${retention}/100</span>` : ""}
+        ${mono ? `<span class="badge ${mono.safe ? "good" : "warn"}" title="${escapeHtml((mono.tips || []).join(" · "))}">${mono.safe ? "✅ Apto para anuncios" : "⚠ Revisar audio"}</span>` : ""}
+      </div>`
+    : "";
+
+  const thumbs = video?.thumbs || [];
+  const thumbsHtml = thumbs.length
+    ? `<div class="thumb-label">Miniaturas (clic para abrir / descargar)</div>
+       <div class="thumbs">${thumbs.map((t, i) =>
+         `<a href="${t.url}" target="_blank" download="miniatura-${clip.index}-${i + 1}.jpg" title="${escapeHtml(t.style || "")}"><img src="${t.url}" alt="miniatura ${i + 1}" loading="lazy" /></a>`
+       ).join("")}</div>`
+    : "";
+
   return `
   <article class="clip-card">
     <div class="clip-video">
@@ -339,9 +357,12 @@ function clipCard(clip) {
       <div class="clip-time">
         <span>⏱ ${fmtTime(clip.start)} – ${fmtTime(clip.end)}</span>
         ${video?.tracked ? "<span>· rostro detectado</span>" : ""}
+        ${video?.humanized ? `<span>· ✂️ humanizado${video.cutSeconds ? ` (−${video.cutSeconds}s)` : ""}</span>` : ""}
         ${video?.width ? `<span>· ${video.width}×${video.height}</span>` : ""}
       </div>
       <div class="clip-hook">“${escapeHtml(clip.hook || clip.title)}”</div>
+      ${badgesHtml}
+      ${thumbsHtml}
       <div class="tabs">
         <div class="tab active" data-tab="titles">Títulos</div>
         <div class="tab" data-tab="desc">Descripción</div>
@@ -425,6 +446,7 @@ els.rerenderBtn?.addEventListener("click", async () => {
           subtitles: els.subtitles.checked,
           emojis: els.emojis.checked,
           hooks: els.hooks.checked,
+          humanize: els.humanize ? els.humanize.checked : true,
           captionStyle: els.captionStyle.value,
           layout: els.layout.value,
           ...getDurationOptions(),

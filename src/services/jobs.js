@@ -60,6 +60,7 @@ function createJob({ url, options = {} }) {
       layout: options.layout || "auto",
       context: String(options.context || "").slice(0, 1000),
       music: options.music || null,
+      humanize: options.humanize !== false,
       minSeconds: Number(options.minSeconds) || config.defaults.minClipSeconds,
       maxSeconds: Number(options.maxSeconds) || config.defaults.maxClipSeconds,
     },
@@ -235,6 +236,7 @@ function rerenderJob(id, overrides = {}) {
     captionStyle: o.captionStyle || job.options.captionStyle || "classic",
     layout: o.layout || job.options.layout || "auto",
     music: o.music !== undefined ? o.music : job.options.music,
+    humanize: o.humanize !== undefined ? o.humanize !== false : job.options.humanize,
     minSeconds: nextMin,
     maxSeconds: nextMax,
   };
@@ -290,8 +292,10 @@ function publicJob(job) {
         hashtags: clip.hashtags,
         tags: clip.tags,
         tagPack: clip.tagPack,
+        retention: clip.retention,
+        monetization: clip.monetization,
         video: video
-          ? { url: video.file, thumb: video.thumb, width: video.width, height: video.height, duration: video.duration, tracked: video.tracked, layout: video.layout }
+          ? { url: video.file, thumb: video.thumb, thumbs: video.thumbs || [], width: video.width, height: video.height, duration: video.duration, tracked: video.tracked, layout: video.layout, humanized: video.humanized, cutSeconds: video.cutSeconds }
           : null,
       };
     }) || [],

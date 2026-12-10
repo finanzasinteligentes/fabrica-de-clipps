@@ -9,6 +9,7 @@ function detectTheme(meta, context = "") {
   const themes = {
     trading: ["trading", "gráfico", "grafico", "vela", "velas", "soporte", "resistencia", "mt5", "trader", "precio", "compra", "venta", "stop loss", "take profit", "patrón", "patron", "indicador", "cecha", "cecha japonesa"],
     frutinovelas: ["frutinovela", "fruta", "telenovela", "drama", "infidelidad", "traicion", "mentira", "secreto", "novela", "chisme", "pelea", "grito", "llanto"],
+    deportes: ["futbol", "fútbol", "soccer", "deporte", "deportes", "gol", "goles", "partido", "cancha", "balón", "balon", "tenis", "nba", "nfl", "beisbol", "béisbol", "atletismo", "boxeo", "ufc", "formula 1", "fórmula 1", "seleccion", "selección"],
     videogames: ["videojuego", "juego", "gaming", "partida", "nivel", "boss", "gameplay", "stream", "fortnite", "minecraft", "call of duty", "fifa", "ea sports", "roblox"],
     podcast: ["podcast", "entrevista", "hablante", "invitado", "conversacion", "charla", "testimonio", "historia", "relato"],
     horror: ["terror", "paranormal", "fantasma", "susto", "miedo", "escalofrio", "misterio", "oculto"],
@@ -25,6 +26,8 @@ function detectTheme(meta, context = "") {
 function themeInstructions(theme) {
   const base = `- Elige momentos AUTOCONTENIDOS: gancho claro al inicio y cierre de idea al final. Nada que empiece o termine a mitad de frase.
 - No repitas clips ni los solapes. Cada clip debe tener principio, nudo y desenlace propios.
+- RETENCION: que el gancho enganche en los primeros 2 segundos (pregunta, dato, tension o promesa) y no decaiga.
+- MONETIZACION: prioriza momentos APTOS para anuncios. Evita violencia explicita, desnudos, drogas y lenguaje soez sin silenciar.
 - Duracion de cada clip entre 15 y 70 segundos.
 - No inventes hechos, nombres ni tiempos. Usa solo lo que aparece en la transcripcion.`;
 
@@ -37,6 +40,10 @@ function themeInstructions(theme) {
 - NO acerques demasiado la camara: mantén el rostro con espacio alrededor para que se vea la expresion completa y el contexto.
 - Prioriza: momentos de revelacion, enfrentamientos, llanto, gritos, giros inesperados, confesiones.
 - Cada clip debe contar una mini-historia con inicio, conflicto y cierre emocional.`,
+    deportes: `- Tema: DEPORTES / FUTBOL. El foco es la JUGADA y la reaccion.
+- Mantén la accion completa en pantalla: no recortes tanto que pierdas el balon, la jugada o el contexto de la cancha.
+- Prioriza: goles, atajadas, jugadas individuales, faltas polemicas, celebraciones, jugadas decisivas y momentos de tension.
+- Cada clip debe mostrar una jugada completa (inicio de la accion y su desenlace).`,
     videogames: `- Tema: VIDEOJUEGOS / GAMING. El foco es la ACCION en pantalla, no el rostro.
 - Usa el video completo (pantalla) sin recortar zonas importantes del juego.
 - Prioriza: jugadas epicas, muertes graciosas, bugs, victorias, momentos de tension, reacciones del jugador.`,
@@ -266,6 +273,8 @@ function heuristicClips(segments, options, duration) {
         conflict: ["momentos virales"],
         format: ["shorts", "vertical"],
       },
+      retention: computeRetention({ hook: clean, title: clean, score: w.score, duration: w.end - w.start }),
+      monetization: computeMonetization(w.text),
     };
   });
 }
@@ -343,7 +352,55 @@ function round(n) {
 
 /* ---------------- Normalizacion ---------------- */
 
-function normalizeClips(raw, { duration, options }) {
+// Términos que suelen disparar límites de monetización (AdSense/YouTube/TikTok).
+const MONETIZATION_RISK = [
+  "muerte", "matar", "muerto", "sangre", "arma", "disparo", "disparos", "violación", "violacion",
+  "sexo", "porno", "desnudo", "desnuda", "droga", "drogas", "cocaína", "cocaina", "suicidio",
+  "nazi", "racismo", "insulto", "grosería", "groseria", "puta", "mierda", "coño", "joder",
+  "balacera", "masacre", "tortura", "secuestro",
+];
+
+/* Devuelve el texto hablado dentro de un rango (para revisar monetizacion real). */
+function clipSpeechText(segments, start, end) {
+  if (!Array.isArray(segments) || !segments.length) return "";
+  return segments
+    .filter((s) => s.end > start && s.start < end)
+    .map((s) => s.text || "")
+    .join(" ")
+    .slice(0, 4000);
+}
+
+function computeMonetization(text) {
+  const t = String(text || "").toLowerCase();
+  const found = MONETIZATION_RISK.filter((w) => t.includes(w));
+  const tips = [
+    "Añade tu propio comentario/edición/valor para evitar la política de 'contenido reutilizado'.",
+    "Usa música con licencia (la de la app o sin copyright); evita música comercial detectada.",
+    "No incluyas violencia explícita, desnudos ni lenguaje soez sin silenciar (bleep).",
+  ];
+  if (found.length) {
+    tips.unshift("Se detectaron términos sensibles (" + found.slice(0, 4).join(", ") + "): considera silenciarlos (bleep) para no perder monetización.");
+  }
+  return { safe: found.length === 0, riskWords: found, tips };
+}
+
+function computeRetention({ hook, title, score, duration }) {
+  const h = String(hook || "").toLowerCase();
+  let r = 58;
+  if (/[0-9]/.test(h)) r += 8;
+  if (h.includes("?")) r += 7;
+  if (/(nunca|nadie|todo|secreto|error|esto|c[oó]mo|por qu[eé]|incre[ií]ble|brutal|mejor|peor|gratis|atenci[oó]n)/.test(h)) r += 10;
+  const tl = String(title || "").length;
+  if (tl > 10 && tl <= 65) r += 5;
+  r += Math.round(((Number(score) || 70) - 70) * 0.4);
+  const d = Number(duration) || 0;
+  if (d >= 20 && d <= 45) r += 8;
+  else if (d > 60) r -= 8;
+  else if (d < 15) r -= 5;
+  return Math.max(0, Math.min(100, Math.round(r)));
+}
+
+function normalizeClips(raw, { duration, options, segments = [] }) {
   const maxS = Math.min(options.maxSeconds || config.defaults.maxClipSeconds, duration);
   const minS = options.minSeconds || config.defaults.minClipSeconds;
   const clips = [];
@@ -359,15 +416,19 @@ function normalizeClips(raw, { duration, options }) {
     if (end - start < minS) continue;
 
     const tags = c.tags || {};
+    const hook = String(c.hook || "").slice(0, 240);
+    const title = String(c.title || "").slice(0, 100);
+    const score = Math.max(0, Math.min(100, Math.round(Number(c.score) || 70)));
+    const description = String(c.description || "");
     clips.push({
       start: round(start),
       end: round(end),
-      score: Math.max(0, Math.min(100, Math.round(Number(c.score) || 70))),
-      hook: String(c.hook || "").slice(0, 240),
+      score,
+      hook,
       reason: String(c.reason || "").slice(0, 400),
-      title: String(c.title || "").slice(0, 100),
+      title,
       titles: (Array.isArray(c.titles) ? c.titles : []).map((t) => String(t).slice(0, 100)).slice(0, 3),
-      description: String(c.description || ""),
+      description,
       hashtags: (Array.isArray(c.hashtags) ? c.hashtags : []).map(normalizeHashtag).filter(Boolean).slice(0, 8),
       tags: {
         identity: asTagArray(tags.identity),
@@ -375,6 +436,14 @@ function normalizeClips(raw, { duration, options }) {
         conflict: asTagArray(tags.conflict),
         format: asTagArray(tags.format),
       },
+      retention: computeRetention({ hook, title, score, duration: end - start }),
+      monetization: computeMonetization(
+        `${hook} ${title} ${description} ${(Array.isArray(c.titles) ? c.titles : []).join(" ")} ${clipSpeechText(
+          segments,
+          start,
+          end
+        )}`
+      ),
     });
   }
 
@@ -419,6 +488,9 @@ function consolidateTags(tags) {
 async function analyze({ segments, words, meta, options, duration, log = () => {} }) {
   const transcript = compactTranscript(segments);
   const opts = { ...config.defaults, ...options };
+  // La UI envia "clips"; el analizador usa "count". Sin este mapeo se generaban
+  // TODOS los momentos detectados en lugar de los N solicitados.
+  opts.count = Math.min(12, Math.max(1, Number(options.count || options.clips || config.defaults.clips) || 5));
 
   // Detectar la tematica para aplicar instrucciones específicas
   const theme = detectTheme(meta, options.context);
@@ -439,7 +511,7 @@ async function analyze({ segments, words, meta, options, duration, log = () => {
         { role: "user", content: buildUserPrompt({ transcript, meta, options: opts, theme }) },
       ], log);
       if (raw && Array.isArray(raw.clips) && raw.clips.length) {
-        const clips = normalizeClips(raw.clips, { duration, options: opts });
+        const clips = normalizeClips(raw.clips, { duration, options: opts, segments });
         if (clips.length) {
           log(`IA seleciono ${clips.length} clips (tema: ${theme}).`);
           return finalize({

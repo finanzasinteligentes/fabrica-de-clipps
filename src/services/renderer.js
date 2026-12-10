@@ -19,6 +19,155 @@ function escapeFilterExpr(expr) {
   return String(expr).replace(/,/g, "\\,").replace(/'/g, "");
 }
 
+/* ---------------- Miniaturas llamativas ---------------- */
+
+function findThumbFont() {
+  const candidates = [
+    "C:\\Windows\\Fonts\\ariblk.ttf", // Arial Black
+    "C:\\Windows\\Fonts\\impact.ttf", // Impact
+    "C:\\Windows\\Fonts\\arialbd.ttf", // Arial Bold
+  ];
+  for (const f of candidates) {
+    try { if (fs.existsSync(f)) return f; } catch {}
+  }
+  return null;
+}
+
+function wrapText(text, maxChars, maxLines = 3) {
+  const words = String(text || "").replace(/\s+/g, " ").trim().split(" ");
+  const lines = [];
+  let cur = "";
+  for (const w of words) {
+    if (!cur) cur = w;
+    else if ((cur + " " + w).length <= maxChars) cur += " " + w;
+    else { lines.push(cur); cur = w; }
+    if (lines.length >= maxLines) break;
+  }
+  if (cur && lines.length < maxLines) lines.push(cur);
+  return lines.slice(0, maxLines);
+}
+
+/** Genera 3 miniaturas por clip (variadas) con el gancho en texto, desde el clip ya renderizado. */
+async function generateThumbnails({ outFile, jobDir, clip, index, outW, outH, duration = null }) {
+  const thumbDir = path.join(jobDir, "clips");
+  const dur = Math.max(1, Number(duration) || clip.end - clip.start);
+  const times = [Math.min(1.2, dur * 0.2), dur * 0.5, Math.max(0.8, dur - 1.2)];
+
+  const hook = String(clip.hook || clip.title || "").replace(/\s+/g, " ").trim();
+  const font = findThumbFont();
+  let fontRel = null;
+  let textRel = null;
+  if (font) {
+    try {
+      fontRel = "thumb-font.ttf";
+      fs.copyFileSync(font, path.join(jobDir, fontRel));
+      const lines = wrapText(hook.toUpperCase().slice(0, 90), 20, 3);
+      textRel = `thumb-text-${index}.txt`;
+      fs.writeFileSync(path.join(jobDir, textRel), lines.join("\n"), "utf8");
+    } catch { fontRel = null; textRel = null; }
+  }
+
+  const subsets = (size) => `scale=${outW}:${outH}:force_original_aspect_ratio=increase,crop=${outW}:${outH},setsar=1`;
+  const styles = [
+    {
+      name: "gancho-abajo",
+      build: () => `${subsets()},drawtext=fontfile=${fontRel}:textfile=${textRel}:fontcolor=#FFE600:fontsize=${Math.round(outW * 0.062)}:line_spacing=6:box=1:boxcolor=black@0.55:boxborderw=22:borderw=4:bordercolor=black:x=(w-text_w)/2:y=h-text_h-${Math.round(outH * 0.12)}`,
+    },
+    {
+      name: "gancho-arriba",
+      build: () => `${subsets()},drawtext=fontfile=${fontRel}:textfile=${textRel}:fontcolor=white:fontsize=${Math.round(outW * 0.056)}:line_spacing=6:box=1:boxcolor=#7C5CFF@0.62:boxborderw=22:borderw=3:bordercolor=black:x=(w-text_w)/2:y=${Math.round(outH * 0.08)}`,
+    },
+    { name: "limpia", build: () => subsets() },
+  ];
+
+  const variants = [];
+  for (let v = 0; v < styles.length; v++) {
+    const st = styles[v];
+    const out = path.join(thumbDir, `clip-${index}-thumb-${v + 1}.jpg`);
+    let vf;
+    try { vf = st.build(); } catch { vf = subsets(); }
+    const args = [
+      "-y", "-ss", String(times[v % times.length]), "-i", outFile,
+      "-frames:v", "1", "-vf", vf, "-q:v", "3", out,
+    ];
+    try { await run(ffmpegPath, args, { cwd: jobDir, timeoutMs: 60000 }); } catch {}
+    if (fs.existsSync(out)) {
+      variants.push({ url: `/files/${path.basename(jobDir)}/clips/clip-${index}-thumb-${v + 1}.jpg`, style: st.name });
+    }
+  }
+  return variants;
+}
+
+
+/* ---------------- Humanizar (jump-cuts, zoom, color, bleep, CTA) ---------------- */
+
+// Muletillas que se pueden recortar sin perder sentido (solo si son cortas).
+const FILLERS = new Set([
+  "eh", "ehh", "eee", "em", "emm", "mmm", "mm", "uh", "uhm", "um", "ah", "ahh",
+  "este", "estee", "bueno", "pues", "verdad", "ok", "okay", "osea", "ya",
+]);
+
+// Palabras que suelen romper la monetizacion si se oyen tal cual -> se silencian.
+const BLEEP_WORDS = new Set([
+  "puta", "puto", "putas", "mierda", "joder", "jodido", "cono", "cojones",
+  "cabron", "cabrona", "pendejo", "pendeja", "verga", "chinga", "chingar",
+  "malparido", "malparida", "hijueputa", "gonorrea", "marica", "culiao", "culiado",
+]);
+
+/** Decide que tramos del clip se conservan: quita silencios largos y muletillas. */
+function buildKeepPlan(words, clipStart, clipEnd, { maxGap = 0.45, pad = 0.07 } = {}) {
+  const dur = Math.max(0.1, clipEnd - clipStart);
+  const full = [{ from: 0, to: dur }];
+  const list = (Array.isArray(words) ? words : [])
+    .filter((w) => w && w.end > clipStart && w.start < clipEnd)
+    .map((w) => ({
+      start: Math.max(clipStart, w.start) - clipStart,
+      end: Math.min(clipEnd, w.end) - clipStart,
+      word: String(w.word || ""),
+    }));
+  if (!list.length) return { intervals: full, removed: 0, keepDuration: dur };
+
+  const intervals = [];
+  for (const w of list) {
+    const clean = w.word.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+    const isFiller = clean && FILLERS.has(clean) && w.end - w.start <= 0.55;
+    if (isFiller) continue;
+    const from = Math.max(0, w.start - pad);
+    const to = Math.min(dur, w.end + pad);
+    const last = intervals[intervals.length - 1];
+    if (last && from - last.to <= maxGap) last.to = Math.max(last.to, to);
+    else intervals.push({ from, to });
+  }
+  if (!intervals.length) return { intervals: full, removed: 0, keepDuration: dur };
+
+  const keepDuration = intervals.reduce((a, i) => a + (i.to - i.from), 0);
+  // Seguridad: si recortaria mas de la mitad, no cortar (evita clips rotos).
+  if (keepDuration < dur * 0.55) return { intervals: full, removed: 0, keepDuration: dur };
+  return { intervals, removed: dur - keepDuration, keepDuration };
+}
+
+/** Reproyecta las palabras al nuevo tiempo (0 = inicio del clip recortado). */
+function remapWords(words, intervals, clipStart) {
+  const out = [];
+  let acc = 0;
+  for (const iv of intervals) {
+    const a = clipStart + iv.from;
+    const b = clipStart + iv.to;
+    for (const w of Array.isArray(words) ? words : []) {
+      if (w.end <= a || w.start >= b) continue;
+      const s = Math.max(w.start, a);
+      const e = Math.min(w.end, b);
+      out.push({ start: acc + (s - a), end: acc + (e - a), word: w.word });
+    }
+    acc += iv.to - iv.from;
+  }
+  return { words: out, duration: Math.round(acc * 1000) / 1000 };
+}
+
+function betweenExpr(intervals) {
+  return intervals.map((i) => `between(t,${i.from.toFixed(3)},${i.to.toFixed(3)})`).join("+");
+}
+
 async function renderClip({
   sourceFile,
   jobDir,
@@ -99,15 +248,61 @@ async function renderClip({
     if (layout === "cursor" && !cursorMode) layout = "blur";
   }
 
+  // --- Humanizar: quitar silencios/muletillas (jump-cuts) y reproyectar subtitulos ---
+  const humanize = options.humanize !== false;
+  const fullDur = Math.max(0.1, clip.end - clip.start);
+  const keepPlan =
+    humanize && Array.isArray(words) && words.length
+      ? buildKeepPlan(words, clip.start, clip.end)
+      : { intervals: [{ from: 0, to: fullDur }], removed: 0, keepDuration: fullDur };
+  const cutApplied = humanize && keepPlan.removed >= 0.6;
+  const mapped = cutApplied ? remapWords(words, keepPlan.intervals, clip.start) : null;
+  const outDur = cutApplied ? mapped.duration : fullDur;
+
+  const subWords = cutApplied ? mapped.words : words || [];
+  const subClipStart = cutApplied ? 0 : clip.start;
+  const subClipEnd = cutApplied ? outDur : clip.end;
+
   const subs = buildAss({
-    words,
-    clipStart: clip.start,
-    clipEnd: clip.end,
+    words: subWords,
+    clipStart: subClipStart,
+    clipEnd: subClipEnd,
     outPath: assPath,
     hook: clip.hook || "",
     options: { ...options, highlightColor: "#FFE600" },
   });
-  const subFilter = subs.events > 0 ? `,subtitles=${assName}` : "";
+
+  // Palabras a silenciar (bleep) por monetizacion, en tiempo del clip de salida.
+  const bleepRanges = [];
+  if (humanize) {
+    const list = cutApplied
+      ? mapped.words
+      : (words || [])
+          .filter((w) => w && w.end > clip.start && w.start < clip.end)
+          .map((w) => ({
+            start: Math.max(0, w.start - clip.start),
+            end: Math.min(outDur, w.end - clip.start),
+            word: w.word,
+          }));
+    for (const w of list) {
+      const clean = String(w.word || "").replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+      if (BLEEP_WORDS.has(clean)) {
+        bleepRanges.push({ from: Math.max(0, w.start - 0.05), to: Math.min(outDur, w.end + 0.05) });
+      }
+    }
+  }
+
+  const keepExpr = cutApplied ? escapeFilterExpr(betweenExpr(keepPlan.intervals)) : null;
+  const bleepExpr = bleepRanges.length
+    ? escapeFilterExpr(bleepRanges.map((r) => `between(t,${r.from.toFixed(3)},${r.to.toFixed(3)})`).join("+"))
+    : null;
+
+  if (cutApplied) {
+    log(`Clip ${index}: humanizado - ${Math.round(keepPlan.removed)}s de silencios/muletillas recortados.`);
+  }
+  if (bleepRanges.length) {
+    log(`Clip ${index}: ${bleepRanges.length} palabra(s) sensible(s) silenciada(s) para monetizacion.`);
+  }
 
   log(`Clip ${index}: renderizando (${layout === "split" ? "camara + contenido" : layout === "cursor" ? "seguimiento del cursor" : (layout === "blur" || layout === "fit") ? "cuadro completo" : layout === "face" ? "recorte facial" : "recorte centrado"})...`);
 
@@ -143,14 +338,14 @@ async function renderClip({
     filterParts.push(
       `[0:v]crop=${cw}:${ch}:${fx}:${fy},scale=${outW}:${topH}:flags=lanczos[top]`,
       `[0:v]scale=${outW}:${botH}:force_original_aspect_ratio=increase,crop=${outW}:${botH}[bot]`,
-      `[top][bot]vstack=inputs=2,setsar=1${subFilter}[v]`
+      `[top][bot]vstack=inputs=2,setsar=1[vb]`
     );
   } else if (layout === "cursor") {
     // Seguir el cursor del mouse (trading, tutoriales, screencasts)
     const xExpr = escapeFilterExpr(planToExpression(crop.plan, "x", (media.width - crop.cropW) / 2));
     const yExpr = escapeFilterExpr(planToExpression(crop.plan, "y", (media.height - crop.cropH) / 2));
-    const vf = `crop=${crop.cropW}:${crop.cropH}:${xExpr}:${yExpr},scale=${outW}:${outH}:flags=lanczos,setsar=1${subFilter}`;
-    filterParts.push(`[0:v]${vf}[v]`);
+    const vf = `crop=${crop.cropW}:${crop.cropH}:${xExpr}:${yExpr},scale=${outW}:${outH}:flags=lanczos,setsar=1`;
+    filterParts.push(`[0:v]${vf}[vb]`);
   } else if (layout === "blur" || layout === "fit") {
     // Fondo desenfocado + cuadro COMPLETO centrado (nada se recorta).
     // Ideal para trading, graficos, tutoriales y screencasts.
@@ -159,24 +354,64 @@ async function renderClip({
       `[0:v]split=2[bg][fg]`,
       `[bg]scale=${outW}:${outH}:force_original_aspect_ratio=increase,crop=${outW}:${outH},boxblur=${blur}:2[bgb]`,
       `[fg]scale=${outW}:${outH}:force_original_aspect_ratio=decrease:flags=lanczos[fgs]`,
-      `[bgb][fgs]overlay=(W-w)/2:(H-h)/2,setsar=1${subFilter}[v]`
+      `[bgb][fgs]overlay=(W-w)/2:(H-h)/2,setsar=1[vb]`
     );
   } else {
     const xExpr = escapeFilterExpr(planToExpression(crop.plan, "x", (media.width - crop.cropW) / 2));
     const yExpr = escapeFilterExpr(planToExpression(crop.plan, "y", (media.height - crop.cropH) / 2));
-    const vf = `crop=${crop.cropW}:${crop.cropH}:${xExpr}:${yExpr},scale=${outW}:${outH}:flags=lanczos,setsar=1${subFilter}`;
-    filterParts.push(`[0:v]${vf}[v]`);
+    const vf = `crop=${crop.cropW}:${crop.cropH}:${xExpr}:${yExpr},scale=${outW}:${outH}:flags=lanczos,setsar=1`;
+    filterParts.push(`[0:v]${vf}[vb]`);
   }
+
+  // Post: jump-cuts -> zoom/color "humano" -> subtitulos (ya en tiempo de salida)
+  const post = [];
+  if (cutApplied) {
+    post.push(`select=${keepExpr}`);
+    post.push("setpts=N/FRAME_RATE/TB");
+  }
+  if (humanize) {    const phase = (index * 1.7).toFixed(2);
+    const ampX = 8 + (index % 3) * 3;
+    const ampY = 6 + (index % 3) * 2;
+    post.push(`scale=iw*1.05:ih*1.05:flags=lanczos`);
+    post.push(
+      `crop=${outW}:${outH}:x='${escapeFilterExpr(`(in_w-out_w)/2+${ampX}*sin(t*0.4+${phase})`)}':y='${escapeFilterExpr(`(in_h-out_h)/2+${ampY}*cos(t*0.3+${phase})`)}'`
+    );
+    post.push(`eq=contrast=1.05:saturation=1.12:brightness=0.012`);
+    post.push(`unsharp=5:5:0.35`);
+
+    // CTA de cierre (2,2 s) para que el clip no termine "en seco".
+    const ctaFont = findThumbFont();
+    if (ctaFont && outDur > 4) {
+      try {
+        fs.copyFileSync(ctaFont, path.join(jobDir, "thumb-font.ttf"));
+        const ctaFile = `cta-${index}.txt`;
+        fs.writeFileSync(path.join(jobDir, ctaFile), "SIGUEME PARA MAS", "utf8");
+        const when = `gt(t,${(outDur - 2.2).toFixed(2)})`;
+        post.push(
+          `drawtext=fontfile=thumb-font.ttf:textfile=${ctaFile}:fontcolor=white:fontsize=${Math.round(outW * 0.044)}:box=1:boxcolor=#7C5CFF@0.62:boxborderw=18:borderw=3:bordercolor=black:x=(w-text_w)/2:y=h-text_h-${Math.round(outH * 0.14)}:enable='${escapeFilterExpr(when)}'`
+        );
+      } catch {}
+    }
+  }
+  if (subs.events > 0) post.push(`subtitles=${assName}`);
+  filterParts.push(`[vb]${post.length ? post.join(",") : "null"}[v]`);
+
   const hasAudio = media.hasAudio;
   const hasMusic = musicFile && fs.existsSync(musicFile);
 
   if (hasAudio) {
     filterParts.push(`[0:a]loudnorm=I=-16:TP=-1.5:LRA=11[a0]`);
+    const chain = [];
+    if (cutApplied) chain.push(`aselect=${keepExpr}`, "asetpts=N/SR/TB");
+    if (bleepExpr) chain.push(`volume=enable='${bleepExpr}':volume=0`);
+    const aBase = chain.length ? `[a0]${chain.join(",")}[a0b]` : null;
+    if (aBase) filterParts.push(aBase);
+    const aOut = aBase ? "[a0b]" : "[a0]";
     if (hasMusic) {
       filterParts.push(`[1:a]volume=0.07[a1]`);
-      filterParts.push(`[a0][a1]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]`);
+      filterParts.push(`${aOut}[a1]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]`);
     } else {
-      filterParts.push(`[a0]anull[aout]`);
+      filterParts.push(`${aOut}anull[aout]`);
     }
   } else if (hasMusic) {
     filterParts.push(`[1:a]volume=0.25[aout]`);
@@ -202,11 +437,21 @@ async function renderClip({
 
   await run(ffmpegPath, args, { cwd: jobDir, timeoutMs: 30 * 60 * 1000 });
 
-  // Miniatura del clip
-  await run(ffmpegPath, [
-    "-y", "-ss", "0.3", "-i", outFile,
-    "-frames:v", "1", "-q:v", "3", thumbFile,
-  ], { cwd: jobDir }).catch(() => {});
+  // Miniaturas variadas (3 por clip) con el gancho en texto
+  let thumbs = [];
+  try {
+    thumbs = await generateThumbnails({ outFile, jobDir, clip, index, outW, outH, duration: outDur });
+  } catch {}
+  // Poster del video = primera miniatura (o recorte limpio de respaldo)
+  const cleanThumb = path.join(clipsDir, `clip-${index}-thumb-3.jpg`);
+  if (fs.existsSync(cleanThumb)) {
+    try { fs.copyFileSync(cleanThumb, thumbFile); } catch {}
+  } else {
+    await run(ffmpegPath, [
+      "-y", "-ss", "0.3", "-i", outFile,
+      "-frames:v", "1", "-q:v", "3", thumbFile,
+    ], { cwd: jobDir }).catch(() => {});
+  }
 
   const outMedia = await probeMedia(outFile).catch(() => ({ duration: clip.end - clip.start }));
 
@@ -220,7 +465,10 @@ async function renderClip({
     duration: Math.round((outMedia.duration || clip.end - clip.start) * 10) / 10,
     tracked: crop.tracked,
     layout,
+    humanized: humanize,
+    cutSeconds: Math.round(keepPlan.removed * 10) / 10,
     captions: subs.events,
+    thumbs,
   };
 }
 
@@ -240,6 +488,9 @@ function writeSeoPack(jobDir, { meta, analysis, filename = "pack-seo.txt" }) {
     lines.push(
       `${"=".repeat(60)}`,
       `CLIP ${i + 1}  |  ${clip.start}s - ${clip.end}s  |  Score ${clip.score}/100`,
+      `Retencion estimada: ${clip.retention != null ? clip.retention + "/100" : "-"}  |  Apto para anuncios: ${
+        clip.monetization ? (clip.monetization.safe ? "SI" : "REVISAR") : "-"
+      }`,
       `${"=".repeat(60)}`,
       `Gancho: ${clip.hook}`,
       `Por que funciona: ${clip.reason}`,
@@ -260,6 +511,11 @@ function writeSeoPack(jobDir, { meta, analysis, filename = "pack-seo.txt" }) {
       `  Formato: ${tags.format.join(", ")}`,
       "",
       `TODAS LAS ETIQUETAS: ${allTags.join(", ")}`,
+      "",
+      "RETENCION Y MONETIZACION:",
+      `  Retencion estimada: ${clip.retention != null ? clip.retention + "/100" : "-"}`,
+      `  Apto para anuncios: ${clip.monetization ? (clip.monetization.safe ? "SI" : "REVISAR") : "-"}`,
+      ...((clip.monetization?.tips) || []).map((t) => `  - ${t}`),
       ""
     );
   });
