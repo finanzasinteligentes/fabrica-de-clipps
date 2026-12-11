@@ -135,6 +135,7 @@ data/                  videos, clips y trabajos (se crea solo)
 | Clips sin subtítulos | Ejecuta `npm run doctor` y revisa libass |
 | La IA no responde | Revisa `LLM_BASE_URL`, `LLM_MODEL` y saldo de la cuenta |
 | Todo va lento | Baja el nº de clips o usa videos de menor duración |
+| **Límite de tokens/cuota (429): ningún video termina** | Dos redes de seguridad ya activas: (1) la IA cae al respaldo `LLM_FALLBACK_*` y luego a selección local — el trabajo nunca se pierde; (2) la transcripción reintenta poco y el bloque sin cuota se transcribe **en local** (`ASR_LOCAL_FALLBACK=true`). Para no depender de una sola cuota, usa **FreeLLMAPI**: instala https://github.com/tashfeenahmed/freellmapi (app de escritorio o Docker, puerto 3001), agrega tus claves gratis de Groq/Gemini/etc. en su panel y en Klip Studio (⚙️ APIs) elige el proveedor **FreeLLMAPI** pegando su clave unificada `freellmapi-...`. O déjala de respaldo en `.env`: `LLM_FALLBACK_BASE_URL=http://localhost:3001/v1`, `LLM_FALLBACK_MODEL=auto`, `LLM_FALLBACK_API_KEY=freellmapi-...`. La clave de FreeLLMAPI es **solo para la IA de clips**, no para Whisper: la transcripción se queda en Groq o en local. |
 
 ---
 

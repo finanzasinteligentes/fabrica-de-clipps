@@ -26,11 +26,22 @@ module.exports = {
     baseUrl: trimSlash(env("LLM_BASE_URL", "https://api.deepseek.com/v1")),
     model: env("LLM_MODEL", "deepseek-chat"),
     apiKey: env("LLM_API_KEY"),
+    // Respaldo opcional: si el proveedor principal devuelve 429/error, se
+    // reintenta contra este endpoint (p.ej. FreeLLMAPI en localhost:3001
+    // o al reves: Groq de principal y FreeLLMAPI de respaldo). Solo por .env.
+    fallback: {
+      baseUrl: trimSlash(env("LLM_FALLBACK_BASE_URL", "")),
+      model: env("LLM_FALLBACK_MODEL", ""),
+      apiKey: env("LLM_FALLBACK_API_KEY", ""),
+    },
+    maxTokens: Number(env("LLM_MAX_TOKENS", "0")) || 0,
   },
   asr: {
     baseUrl: trimSlash(env("ASR_BASE_URL", "https://api.openai.com/v1")),
     model: env("ASR_MODEL", "whisper-1"),
-    apiKey: env("ASR_API_KEY") || env("LLM_API_KEY"),
+    // La clave unificada de FreeLLMAPI (freellmapi-...) NO es valida para
+    // Whisper: solo heredarla si el LLM es un proveedor directo (Groq/OpenAI).
+    apiKey: env("ASR_API_KEY") || (env("LLM_API_KEY").startsWith("freellmapi-") ? "" : env("LLM_API_KEY")),
     language: env("ASR_LANGUAGE", "es"),
     fallbackModel: env("ASR_FALLBACK_MODEL", ""),
     // auto: nube si hay clave, local si no. cloud: solo nube. local: solo local.

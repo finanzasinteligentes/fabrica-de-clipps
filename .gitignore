@@ -35,6 +35,7 @@ User-Environments/
 # Logs de npm
 /npm.log
 /boot.out.log
+/boot.log
 /boot.err.log
 /bat.out.log
 /bat.err.log

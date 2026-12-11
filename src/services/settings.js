@@ -48,6 +48,20 @@ const PRESETS = {
     llmModel: "gemini-2.0-flash",
     keyHint: "AIza...",
   },
+  freellmapi: {
+    // Router local (https://github.com/tashfeenahmed/freellmapi): agrega 87
+    // proveedores gratis detras de UN endpoint OpenAI-compatible y hace
+    // failover automatico entre ellos cuando uno llega a su limite (429).
+    // Debe estar corriendo en esta misma maquina: http://localhost:3001/v1
+    // La clave es la "unified key" (freellmapi-...) que muestra su panel.
+    // OJO: esa clave NO sirve para Groq/Whisper; la transcripcion se queda
+    // en Groq (o en local), por eso kind=llm y no se copia a ASR.
+    label: "FreeLLMAPI (router gratis, sin limite de un solo proveedor)",
+    kind: "llm",
+    llmBaseUrl: "http://localhost:3001/v1",
+    llmModel: "auto",
+    keyHint: "freellmapi-...",
+  },
   custom: {
     label: "Personalizado (compatible OpenAI)",
     kind: "both",
@@ -107,10 +121,16 @@ function applyRuntime() {
   config.llm.baseUrl = trimSlash(env("LLM_BASE_URL", config.llm.baseUrl));
   config.llm.model = env("LLM_MODEL", config.llm.model);
   config.llm.apiKey = env("LLM_API_KEY", config.llm.apiKey);
+  if (!config.llm.fallback) config.llm.fallback = { baseUrl: "", model: "", apiKey: "" };
+  config.llm.fallback.baseUrl = trimSlash(env("LLM_FALLBACK_BASE_URL", config.llm.fallback.baseUrl));
+  config.llm.fallback.model = env("LLM_FALLBACK_MODEL", config.llm.fallback.model);
+  config.llm.fallback.apiKey = env("LLM_FALLBACK_API_KEY", config.llm.fallback.apiKey);
+  config.llm.maxTokens = Number(env("LLM_MAX_TOKENS", "0")) || config.llm.maxTokens || 0;
 
   config.asr.baseUrl = trimSlash(env("ASR_BASE_URL", config.asr.baseUrl));
   config.asr.model = env("ASR_MODEL", config.asr.model);
-  config.asr.apiKey = env("ASR_API_KEY") || env("LLM_API_KEY") || config.asr.apiKey;
+  config.asr.apiKey = env("ASR_API_KEY") || (env("LLM_API_KEY").startsWith("freellmapi-") ? "" : env("LLM_API_KEY")) || config.asr.apiKey;
+  if (env("LLM_API_KEY").startsWith("freellmapi-") && !env("ASR_API_KEY")) config.asr.apiKey = config.asr.apiKey.startsWith("freellmapi-") ? "" : config.asr.apiKey;
   config.asr.provider = (env("ASR_PROVIDER", config.asr.provider) || "auto").toLowerCase();
   config.asr.localModel = env("ASR_LOCAL_MODEL", config.asr.localModel);
   config.asr.localFallback = env("ASR_LOCAL_FALLBACK", config.asr.localFallback ? "true" : "false") !== "false";
@@ -158,9 +178,18 @@ function saveSettings(body = {}) {
   if (body.asrApiKey && !String(body.asrApiKey).includes("•")) {
     updates.ASR_API_KEY = String(body.asrApiKey).trim();
   }
-  // Una sola clave Groq sirve para todo: si ponen LLM key y no hay ASR key, reusar
+  // Una sola clave Groq/OpenAI sirve para todo: si ponen LLM key y no hay
+  // ASR key, reusarla SOLO cuando el endpoint de IA es el mismo proveedor
+  // que el de transcripcion. Nunca copiar la clave unificada de
+  // FreeLLMAPI (freellmapi-...) a Whisper: no es valida alla y romperia
+  // la transcripcion en nube.
   if (updates.LLM_API_KEY && !process.env.ASR_API_KEY && !updates.ASR_API_KEY) {
-    updates.ASR_API_KEY = updates.LLM_API_KEY;
+    const llmHost = (() => { try { return new URL(updates.LLM_BASE_URL || config.llm.baseUrl).host; } catch { return ""; } })();
+    const asrHost = (() => { try { return new URL(updates.ASR_BASE_URL || config.asr.baseUrl).host; } catch { return ""; } })();
+    const isUnifiedRouterKey = String(updates.LLM_API_KEY).startsWith("freellmapi-");
+    if (!isUnifiedRouterKey && llmHost && llmHost === asrHost) {
+      updates.ASR_API_KEY = updates.LLM_API_KEY;
+    }
   }
 
   if (Object.keys(updates).length === 0) {

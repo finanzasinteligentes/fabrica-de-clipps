@@ -229,7 +229,7 @@ RESPONDE EXACTAMENTE CON ESTE JSON:
 Los tiempos deben corresponder a la transcripcion. No repitas clips ni los solapes.`;
 }
 
-function compactTranscript(segments, maxChars = Number(process.env.LLM_MAX_TRANSCRIPT_CHARS) || 16000) {
+function compactTranscript(segments, maxChars = Number(process.env.LLM_MAX_TRANSCRIPT_CHARS) || 10000) {
   const lineFor = (seg) => `[${seg.start.toFixed(1)}] ${seg.text.replace(/\s+/g, " ").trim()}`;
 
   let lines = segments.map(lineFor);
@@ -264,51 +264,86 @@ function compactTranscript(segments, maxChars = Number(process.env.LLM_MAX_TRANS
 }
 
 async function callLLM(messages, log = () => {}) {
-  const { baseUrl, apiKey, model } = config.llm;
-  if (!apiKey) return null;
+  const trimSlash = (u) => (u || "").replace(/\/+$/, "");
+  // Cadena de endpoints: principal y respaldo opcional (LLM_FALLBACK_*).
+  // Caso tipico: principal = Groq (se agota su cuota TPM/TPD) y respaldo =
+  // FreeLLMAPI local, o al reves. Si uno devuelve 429/5xx se pasa al otro
+  // en vez de esperar minutos y tirar el trabajo a la seleccion local.
+  const endpoints = [];
+  if (config.llm.apiKey && config.llm.baseUrl) {
+    endpoints.push({ name: config.llm.model || "principal", baseUrl: trimSlash(config.llm.baseUrl), apiKey: config.llm.apiKey, model: config.llm.model });
+  }
+  const fb = config.llm.fallback || {};
+  if (fb.apiKey && fb.baseUrl) {
+    const dup = endpoints.some((e) => e.baseUrl === trimSlash(fb.baseUrl));
+    if (!dup) endpoints.push({ name: fb.model || "respaldo", baseUrl: trimSlash(fb.baseUrl), apiKey: fb.apiKey, model: fb.model || config.llm.model });
+  }
+  if (!endpoints.length) return null;
 
+  const maxTokens = Number(config.llm.maxTokens) || 0;
   let lastError;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 180000);
-    try {
-      const res = await fetch(`${baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model,
+
+  for (const ep of endpoints) {
+    let useResponseFormat = true;
+    let useMaxTokens = maxTokens > 0;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 180000);
+      try {
+        const body = {
+          model: ep.model,
           temperature: 0.5,
-          response_format: { type: "json_object" },
           messages,
-        }),
-        signal: controller.signal,
-      });
+        };
+        if (useResponseFormat) body.response_format = { type: "json_object" };
+        if (useMaxTokens) body.max_tokens = maxTokens;
 
-      if (res.ok) {
-        const data = await res.json();
-        return parseJsonLoose(data.choices?.[0]?.message?.content || "");
+        const res = await fetch(`${ep.baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${ep.apiKey}`,
+          },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          return parseJsonLoose(data.choices?.[0]?.message?.content || "");
+        }
+
+        const text = await res.text().catch(() => "");
+        lastError = new Error(`IA respondio ${res.status}: ${text.slice(0, 300)}`);
+
+        // Algunos proveedores gratuitos (via router) rechazan
+        // response_format: reintentar UNA vez sin el, en el mismo endpoint.
+        if (res.status === 400 && /response_format|max_tokens|max_completion/i.test(text) && (useResponseFormat || useMaxTokens)) {
+          if (useResponseFormat && /response_format/i.test(text)) useResponseFormat = false;
+          if (useMaxTokens && /max_tokens|max_completion/i.test(text)) useMaxTokens = false;
+          log(`IA (${ep.name}) no acepto el formato estricto; reintentando sin el...`);
+          continue;
+        }
+
+        const retryable = res.status === 429 || res.status === 408 || res.status >= 500;
+        if (!retryable) break;
+
+        const retryAfter = Number(res.headers.get("retry-after"));
+        const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+          ? Math.min(15000, retryAfter * 1000)
+          : Math.min(15000, 3000 * Math.pow(2, attempt));
+        log(`Limite de la IA alcanzado (${res.status}, ${ep.name}). Reintentando en ${Math.round(waitMs / 1000)}s...`);
+        await new Promise((r) => setTimeout(r, waitMs));
+      } catch (err) {
+        lastError = err;
+        if (attempt === 1) break;
+        await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+      } finally {
+        clearTimeout(timer);
       }
-
-      const text = await res.text().catch(() => "");
-      lastError = new Error(`IA respondio ${res.status}: ${text.slice(0, 300)}`);
-      const retryable = res.status === 429 || res.status === 408 || res.status >= 500;
-      if (!retryable) throw lastError;
-
-      const retryAfter = Number(res.headers.get("retry-after"));
-      const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
-        ? retryAfter * 1000
-        : Math.min(30000, 3000 * Math.pow(2, attempt));
-      log(`Limite de la IA alcanzado (${res.status}). Reintentando en ${Math.round(waitMs / 1000)}s...`);
-      await new Promise((r) => setTimeout(r, waitMs));
-    } catch (err) {
-      lastError = err;
-      if (attempt === 2) throw err;
-      await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
-    } finally {
-      clearTimeout(timer);
+    }
+    if (endpoints.length > 1) {
+      log(`Cambiando al IA de respaldo (${endpoints[endpoints.length - 1].name})...`);
     }
   }
   throw lastError;

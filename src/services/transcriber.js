@@ -9,15 +9,21 @@ const { probeMedia } = require("../lib/binaries");
 const config = require("../config");
 
 const MAX_UPLOAD_BYTES = 23 * 1024 * 1024;
-const CHUNK_SECONDS = Number(process.env.ASR_CHUNK_SECONDS) || 600;
+const CHUNK_SECONDS = Number(process.env.ASR_CHUNK_SECONDS) || 300;
+// Espera MAXIMA por reintento de transcripcion. Antes podia esperar 20 min
+// por bloque: el trabajo parecia colgado y ningun video terminaba. Ahora,
+// tras pocos reintentos cortos, se cae al modelo alternativo y luego a la
+// transcripcion LOCAL (sin limites). Ajustable con ASR_RETRY_MAX_MS.
+const RETRY_MAX_MS = Number(process.env.ASR_RETRY_MAX_MS) || 65000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * fetch con reintentos exponenciales para 429 / 408 / 5xx.
- * Respeta la cabecera Retry-After.
+ * fetch con reintentos cortos para 429 / 408 / 5xx.
+ * Respeta Retry-After pero con tope RETRY_MAX_MS: mas vale caer pronto a
+ * local que dejar el video esperando media hora por la cuota de la nube.
  */
-async function fetchWithRetry(url, options, { attempts = 6, log = () => {} } = {}) {
+async function fetchWithRetry(url, options, { attempts = 3, log = () => {} } = {}) {
   let lastError;
   for (let attempt = 0; attempt < attempts; attempt++) {
     const controller = new AbortController();
@@ -44,8 +50,8 @@ async function fetchWithRetry(url, options, { attempts = 6, log = () => {} } = {
 
     const retryAfter = Number(res.headers.get("retry-after"));
     const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
-      ? Math.min(20 * 60 * 1000, retryAfter * 1000)
-      : Math.min(60000, 3000 * Math.pow(2, attempt));
+      ? Math.min(RETRY_MAX_MS, retryAfter * 1000)
+      : Math.min(RETRY_MAX_MS, 5000 * Math.pow(2, attempt));
     log(`Limite de transcripcion alcanzado (${status}). Esperando ${Math.round(waitMs / 1000)}s antes de reintentar...`);
     await sleep(waitMs);
   }
@@ -128,6 +134,30 @@ async function transcribeChunk(file, offset, log, model = config.asr.model) {
 }
 
 /**
+ * Respaldo local POR BLOQUE: si la nube agota su cuota (429) en un bloque,
+ * solo ese bloque se transcribe en local (sin limites) y el resto sigue en
+ * nube/cache. Antes habia que esperar reintentos de 20 min por bloque o
+ * rehacer el video entero en local.
+ */
+async function localChunkFallback(chunk, log, i, total, cause) {
+  if (!config.asr.localFallback) throw cause;
+  log(`Bloque ${i + 1}/${total} sin cuota en la nube (${String(cause.message || cause).slice(0, 120)}). Transcribiendo SOLO este bloque en local...`);
+  try {
+    const { transcribeLocal } = require("./localAsr");
+    const { duration } = await probeMedia(chunk.file);
+    const res = await transcribeLocal(chunk.file, { duration, log, onProgress: () => {} });
+    const words = (res.words || []).map((w) => ({
+      start: Number(w.start) + chunk.offset,
+      end: Number(w.end) + chunk.offset,
+      word: w.word,
+    }));
+    return { text: res.text || "", words, segments: [], model: `local:${config.asr.localModel}` };
+  } catch (localErr) {
+    throw new Error(`Bloque ${i + 1}: nube fallo (${String(cause.message || cause).slice(0, 120)}) y local tambien (${localErr.message}).`);
+  }
+}
+
+/**
  * Transcribe con la nube (Whisper API), bloque por bloque y con cache local.
  */
 async function transcribeCloud(sourceFile, jobDir, log, onProgress) {
@@ -146,12 +176,21 @@ async function transcribeCloud(sourceFile, jobDir, log, onProgress) {
     if (fs.existsSync(cacheFile)) {
       try {
         const cached = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
-        allWords.push(...cached.words);
-        allSegments.push(...cached.segments);
-        texts.push(cached.text || "");
-        log(`Transcripcion del bloque ${i + 1}/${chunks.length} recuperada de cache.`);
-        onProgress(i + 1, chunks.length);
-        continue;
+        // La cache guarda su offset: si el tamano de bloque cambio, la
+        // cache vieja no coincide y se ignora (evita tiempos corridos).
+        // Cache legado (sin offset) solo es valida con bloques de 600 s.
+        const offsetOk = cached.offset !== undefined
+          ? cached.offset === chunk.offset
+          : CHUNK_SECONDS === 600;
+        if (offsetOk) {
+          allWords.push(...cached.words);
+          allSegments.push(...cached.segments);
+          texts.push(cached.text || "");
+          log(`Transcripcion del bloque ${i + 1}/${chunks.length} recuperada de cache.`);
+          onProgress(i + 1, chunks.length);
+          continue;
+        }
+        log(`Cache del bloque ${i + 1} ignorada (offset no coincide con el tamano de bloque actual).`);
       } catch {}
     }
 
@@ -165,12 +204,17 @@ async function transcribeCloud(sourceFile, jobDir, log, onProgress) {
       const fallback = config.asr.fallbackModel;
       if (fallback && fallback !== config.asr.model) {
         log(`Bloque ${i + 1} fallo con ${config.asr.model}. Probando modelo alternativo ${fallback}...`);
-        part = await transcribeChunk(chunk.file, chunk.offset, log, fallback);
+        try {
+          part = await transcribeChunk(chunk.file, chunk.offset, log, fallback);
+        } catch (err2) {
+          part = await localChunkFallback(chunk, log, i, chunks.length, err2);
+        }
       } else {
-        throw err;
+        part = await localChunkFallback(chunk, log, i, chunks.length, err);
       }
     }
 
+    part = { ...part, offset: chunk.offset, chunkSeconds: CHUNK_SECONDS };
     fs.writeFileSync(cacheFile, JSON.stringify(part), "utf8");
     allWords.push(...part.words);
     allSegments.push(...part.segments);
