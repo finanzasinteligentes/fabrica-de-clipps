@@ -52,13 +52,15 @@ const PRESETS = {
     // Router local (https://github.com/tashfeenahmed/freellmapi): agrega 87
     // proveedores gratis detras de UN endpoint OpenAI-compatible y hace
     // failover automatico entre ellos cuando uno llega a su limite (429).
-    // Debe estar corriendo en esta misma maquina: http://localhost:3001/v1
+    // Debe estar corriendo en esta misma maquina. La app de escritorio en
+    // Windows usa el puerto 31415 (fijo en su config.json); el servidor
+    // Docker usa 3001: cambia el puerto si el tuyo es otro.
     // La clave es la "unified key" (freellmapi-...) que muestra su panel.
     // OJO: esa clave NO sirve para Groq/Whisper; la transcripcion se queda
     // en Groq (o en local), por eso kind=llm y no se copia a ASR.
-    label: "FreeLLMAPI (router gratis, sin limite de un solo proveedor)",
+    label: "FreeLLMAPI (router gratis, anti-limite)",
     kind: "llm",
-    llmBaseUrl: "http://localhost:3001/v1",
+    llmBaseUrl: "http://localhost:31415/v1",
     llmModel: "auto",
     keyHint: "freellmapi-...",
   },
